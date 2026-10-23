@@ -28,6 +28,7 @@ import type {
   Finality,
   GetFullTransactionsForAddressConfig,
   GetProgramAccountsFilter,
+  GetBlockWithEncodingConfig,
   GetVersionedBlockConfig,
   GetTransactionWithEncodingConfig,
   GetVersionedTransactionConfig,
@@ -117,6 +118,11 @@ export type TypedFullBlockConfig = Readonly<{
   transactionDetails?: 'full';
 }>;
 
+export type TypedEncodedFullBlockConfig = TypedFullBlockConfig &
+  Readonly<{
+    encoding: 'base64';
+  }>;
+
 export type TypedParsedBlockConfig = Readonly<{
   commitment?: Finality;
   encoding: 'jsonParsed';
@@ -170,6 +176,7 @@ export type TypedBlockRequestConfig =
   | TypedAccountsModeBlockConfig
   | TypedParsedAccountsModeBlockConfig
   | TypedFullBlockConfig
+  | TypedEncodedFullBlockConfig
   | TypedParsedBlockConfig;
 
 function coerceToBase58EncodedBytes(bytes: string): Base58EncodedBytes {
@@ -246,20 +253,33 @@ export function buildTypedFullBlockConfig(
   finality: Finality | undefined,
   config:
     | Pick<
-        GetVersionedBlockConfig,
-        'maxSupportedTransactionVersion' | 'rewards' | 'transactionDetails'
+        GetBlockWithEncodingConfig,
+        | 'encoding'
+        | 'maxSupportedTransactionVersion'
+        | 'rewards'
+        | 'transactionDetails'
       >
     | undefined,
   hasRawConfig: boolean,
-): TypedFullBlockConfig | undefined {
+): TypedEncodedFullBlockConfig | TypedFullBlockConfig | undefined {
+  const encodingConfig =
+    (config?.transactionDetails == null ||
+      config.transactionDetails === 'full') &&
+    config?.encoding === 'base64'
+      ? {encoding: config.encoding}
+      : null;
+
   if (config?.transactionDetails === 'full') {
     return {
+      ...encodingConfig,
       ...getTypedBlockConfigBase(finality, config),
       transactionDetails: 'full',
     };
   }
 
-  return hasRawConfig ? getTypedBlockConfigBase(finality, config) : undefined;
+  return hasRawConfig
+    ? {...encodingConfig, ...getTypedBlockConfigBase(finality, config)}
+    : undefined;
 }
 
 export function buildTypedParsedFullBlockConfig(
