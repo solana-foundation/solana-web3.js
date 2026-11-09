@@ -260,6 +260,44 @@ describe('Kit response adapters', () => {
       ),
     ).to.deep.equal([2, undefined]);
   });
+  it('should map compiled simulation inner instructions', () => {
+    const innerInstructions = [
+      {
+        index: 1,
+        instructions: [
+          {accounts: [0, 2], data: 'abc', programIdIndex: 1, stackHeight: 2},
+          {accounts: [], data: '', programIdIndex: 3, stackHeight: null},
+        ],
+      },
+    ];
+
+    const simulation = mapSimulatedTransactionResponseValue({
+      err: null,
+      innerInstructions,
+      logs: null,
+    });
+
+    expect(simulation.innerInstructions).to.deep.equal([
+      {
+        index: 1,
+        instructions: [
+          {accounts: [0, 2], data: 'abc', programIdIndex: 1, stackHeight: 2},
+          {accounts: [], data: '', programIdIndex: 3},
+        ],
+      },
+    ]);
+  });
+  it('should reject unrecognized simulation inner instructions', () => {
+    expect(() =>
+      mapSimulatedTransactionResponseValue({
+        err: null,
+        innerInstructions: [{index: 0, instructions: [{data: ''}]}],
+        logs: null,
+      }),
+    ).to.throw(
+      'Expected parsed or compiled inner instructions in simulateTransaction result',
+    );
+  });
   it('should map simulation fee, balances, token balances, and loaded addresses', () => {
     const tokenBalance = {
       accountIndex: 1,
