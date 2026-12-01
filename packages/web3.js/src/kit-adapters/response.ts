@@ -1049,6 +1049,9 @@ function mapTransactionMetaCompat(
     ...(hasCostUnits(meta)
       ? {costUnits: coerceNumericToBigInt(meta.costUnits, 'costUnits')}
       : null),
+    ...(meta.loadedAccountsDataSize != null
+      ? {loadedAccountsDataSize: meta.loadedAccountsDataSize}
+      : null),
   };
 }
 
@@ -1104,6 +1107,9 @@ function mapParsedTransactionMetaCompat(
       : null),
     ...(hasCostUnits(meta)
       ? {costUnits: coerceNumericToBigInt(meta.costUnits, 'costUnits')}
+      : null),
+    ...(meta.loadedAccountsDataSize != null
+      ? {loadedAccountsDataSize: meta.loadedAccountsDataSize}
       : null),
   };
 }

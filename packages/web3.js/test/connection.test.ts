@@ -512,6 +512,93 @@ describe('Connection', function () {
       expect(block?.rewards?.[0].commissionBps).to.eq(550);
     });
 
+    describe('loadedAccountsDataSize', () => {
+      const signature =
+        '2V4fAa12MU5kgwwPmR8xmf2QQ6QkAUf68giQ89vZat4N8fCbN4ec4D8ZGxL8Liyp8xjJ1wvH6XhRar4gbmQjP5wM';
+      const transactionMeta = {
+        err: null,
+        fee: 5000,
+        innerInstructions: [],
+        loadedAccountsDataSize: 65536,
+        logMessages: [],
+        postBalances: [995000],
+        postTokenBalances: [],
+        preBalances: [1000000],
+        preTokenBalances: [],
+        rewards: [],
+        status: {Ok: null},
+      };
+      const transaction = {
+        message: {
+          accountKeys: [PublicKey.default.toBase58()],
+          header: {
+            numReadonlySignedAccounts: 0,
+            numReadonlyUnsignedAccounts: 0,
+            numRequiredSignatures: 1,
+          },
+          instructions: [],
+          recentBlockhash: SAMPLE_BLOCKHASH,
+        },
+        signatures: [signature],
+      };
+
+      function createConnection(result: unknown) {
+        return new Connection(url, {
+          fetch: (_url, options) => {
+            const body = JSON.parse(String(options?.body));
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({id: body.id, jsonrpc: '2.0', result}),
+                {
+                  headers: {'content-type': 'application/json'},
+                  status: 200,
+                },
+              ),
+            );
+          },
+        });
+      }
+
+      it('surfaces loadedAccountsDataSize on getTransaction meta', async () => {
+        const connection = createConnection({
+          blockTime: 1_700_000_000,
+          meta: transactionMeta,
+          slot: 100,
+          transaction,
+          version: 'legacy',
+        });
+
+        const response = await connection.getTransaction(signature, {
+          maxSupportedTransactionVersion: 0,
+        });
+
+        expect(response?.meta?.loadedAccountsDataSize).to.eq(65536);
+      });
+
+      it('surfaces loadedAccountsDataSize on getBlock transaction meta', async () => {
+        const connection = createConnection({
+          blockHeight: 100,
+          blockTime: 1_700_000_000,
+          blockhash: SAMPLE_BLOCKHASH,
+          parentSlot: 99,
+          previousBlockhash: SAMPLE_BLOCKHASH,
+          rewards: [],
+          transactions: [
+            {meta: transactionMeta, transaction, version: 'legacy'},
+          ],
+        });
+
+        const block = await connection.getBlock(100, {
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'full',
+        });
+
+        expect(block?.transactions[0].meta?.loadedAccountsDataSize).to.eq(
+          65536,
+        );
+      });
+    });
+
     it('exposes framework-agnostic RPC configuration', async () => {
       const headers = {
         Authorization: 'Bearer 123',
