@@ -15,6 +15,7 @@ import {
   type Commitment,
   type GetBlocksApi,
   type GetInflationRewardApi,
+  type GetLeaderScheduleApi,
   type GetProgramAccountsDatasizeFilter,
   type GetProgramAccountsMemcmpFilter,
   type GetTransactionsForAddressApi,
@@ -58,11 +59,10 @@ export type TypedRpcRequestMethod<
   send(): Promise<TResult>;
 };
 
-export type TypedLeaderScheduleRequestConfig = Readonly<{
-  commitment?: Commitment;
-  identity?: Address;
-  keyByVoteAccount?: boolean;
-}>;
+export type TypedLeaderScheduleRequestConfig = NonNullable<
+  Parameters<GetLeaderScheduleApi['getLeaderSchedule']>[1]
+> &
+  Readonly<{identity?: Address}>;
 
 export type TypedInflationRewardRequestConfig = Parameters<
   GetInflationRewardApi['getInflationReward']
