@@ -338,7 +338,7 @@ function normalizePriorVoters({
 }
 
 function commissionPercentFromBps(commissionBps: number): number {
-  return Math.min(Math.floor(commissionBps / 100), 0xff);
+  return Math.min(Math.ceil(commissionBps / 100), 0xff);
 }
 
 function decodeVoteAccountDataV1_14_11(

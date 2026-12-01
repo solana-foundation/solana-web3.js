@@ -105,7 +105,9 @@ const buildVoteAccountV3Bytes = (): Uint8Array => {
   return prependVoteStateVersionFor(VoteStateVersion.V3, bytes);
 };
 
-const buildVoteAccountV4Bytes = (): Uint8Array => {
+const buildVoteAccountV4Bytes = (
+  inflationRewardsCommissionBps = 1_234,
+): Uint8Array => {
   const nodePubkey = buildKeyBytes(30);
   const authorizedWithdrawer = buildKeyBytes(31);
   const inflationRewardsCollector = buildKeyBytes(32);
@@ -119,7 +121,7 @@ const buildVoteAccountV4Bytes = (): Uint8Array => {
       authorizedWithdrawer,
       inflationRewardsCollector,
       blockRevenueCollector,
-      inflationRewardsCommissionBps: 1_234,
+      inflationRewardsCommissionBps,
       blockRevenueCommissionBps: 5_678,
       pendingDelegatorRewards: 99n,
       blsPubkeyCompressed,
@@ -566,7 +568,7 @@ describe('VoteAccount', () => {
     expect(
       account.blockRevenueCollector?.equals(new PublicKey(buildKeyBytes(33))),
     ).to.eq(true);
-    expect(account.commission).to.eq(12);
+    expect(account.commission).to.eq(13);
     expect(account.inflationRewardsCommissionBps).to.eq(1_234);
     expect(account.blockRevenueCommissionBps).to.eq(5_678);
     expect(account.pendingDelegatorRewards).to.eq(99n);
@@ -589,5 +591,23 @@ describe('VoteAccount', () => {
       {epoch: 3n, credits: 11n, prevCredits: 6n},
     ]);
     expect(account.lastTimestamp).to.deep.eq({slot: 88n, timestamp: -456n});
+  });
+
+  it('derives the V4 commission percent by rounding basis points up and clamping to 255', () => {
+    const cases: Array<[bps: number, percent: number]> = [
+      [1, 1],
+      [99, 1],
+      [100, 1],
+      [101, 2],
+      [550, 6],
+      [25_401, 255],
+      [65_535, 255],
+    ];
+
+    for (const [bps, percent] of cases) {
+      const account = VoteAccount.fromAccountData(buildVoteAccountV4Bytes(bps));
+      expect(account.commission, `${bps} bps -> ${percent}%`).to.eq(percent);
+      expect(account.inflationRewardsCommissionBps).to.eq(bps);
+    }
   });
 });
