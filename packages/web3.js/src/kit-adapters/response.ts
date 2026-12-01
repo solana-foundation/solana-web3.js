@@ -484,16 +484,10 @@ function isRpcParsedInnerInstructions(
 function mapBlockRewards(rewards: readonly RawBlockReward[] | undefined) {
   return rewards?.map(reward => ({
     commission: reward.commission,
-    // SIMD-0291 basis-point commission. It is a `u16`, so surface it as a
-    // number (the RPC transport upcasts unknown integers to bigint). Only
-    // include it when the RPC supplied it, matching older validators, and
-    // keep an explicit null like the sibling `commission` field.
-    ...(reward.commissionBps !== undefined
-      ? {
-          commissionBps:
-            reward.commissionBps === null ? null : Number(reward.commissionBps),
-        }
-      : null),
+    commissionBps:
+      reward.commissionBps == null
+        ? reward.commissionBps
+        : Number(reward.commissionBps),
     lamports: coerceNumericToBigInt(reward.lamports, 'lamports'),
     postBalance:
       reward.postBalance == null

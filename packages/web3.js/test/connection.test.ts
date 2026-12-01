@@ -457,8 +457,6 @@ describe('Connection', function () {
     });
 
     it('surfaces the SIMD-0291 commissionBps field on getBlock rewards', async () => {
-      // A voting reward carrying the basis-point commission (SIMD-0291)
-      // alongside the rounded percent, fed through a mock transport.
       const connection = new Connection(url, {
         fetch: (_url, options) => {
           const body = JSON.parse(String(options?.body));

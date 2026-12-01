@@ -1323,6 +1323,7 @@ describe('Subscriptions', () => {
       expect(result.block.rewards).to.eql([
         {
           commission: null,
+          commissionBps: undefined,
           lamports: 10n,
           postBalance: 11n,
           pubkey: 'Vote111111111111111111111111111111111111111',
