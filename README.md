@@ -7,11 +7,12 @@ This repository is a pnpm workspace containing `@solana/web3.js` and the tooling
 
 ## Packages
 
-| Package                                                       | Path                      | Description                                                 |
-| ------------------------------------------------------------- | ------------------------- | ----------------------------------------------------------- |
-| [`@solana/web3.js`](packages/web3.js/README.md)               | `packages/web3.js`        | Solana JavaScript API                                       |
-| [`@solana/wallet-adapter`](packages/wallet-adapter/README.md) | `packages/wallet-adapter` | Solana Wallet Adapter                                       |
-| [`@solana/test-wallet`](packages/test-wallet/README.md)       | `packages/test-wallet`    | Mock Wallet Standard wallet for browser testing (private)   |
+| Package                                                         | Path                       | Description                                               |
+| --------------------------------------------------------------- | -------------------------- | --------------------------------------------------------- |
+| [`@solana/web3.js`](packages/web3.js/README.md)                 | `packages/web3.js`         | Solana JavaScript API                                     |
+| [`@solana/wallet-adapter`](packages/wallet-adapter/README.md)   | `packages/wallet-adapter`  | Solana Wallet Adapter                                     |
+| [`@solana/test-wallet`](packages/test-wallet/README.md)         | `packages/test-wallet`     | Mock Wallet Standard wallet for browser testing (private) |
+| [`@solana/web3.js-helpers`](packages/web3.js-helpers/README.md) | `packages/web3.js-helpers` | Helper functions for @solana/web3.js (private)            |
 
 ## Development
 
