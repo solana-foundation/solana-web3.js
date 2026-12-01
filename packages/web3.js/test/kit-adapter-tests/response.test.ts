@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 
 import {
+  mapBlockBase,
   mapRpcParsedInnerInstructions,
   mapSimulatedTransactionResponseValue,
   mapTypedParsedTransactionResponse,
@@ -66,7 +67,9 @@ describe('Kit response adapters', () => {
       data: ['AQID', 'base64'],
       programId: ADDRESS,
     });
-    expect(result.meta?.rewards).to.deep.equal(createMeta().rewards);
+    expect(result.meta?.rewards).to.deep.equal([
+      {...createMeta().rewards[0], commissionBps: undefined},
+    ]);
   });
 
   it('should reject unsupported transaction versions instead of mapping them to legacy messages', () => {
@@ -298,5 +301,74 @@ describe('Kit response adapters', () => {
     expect(result.transaction.message.instructions[0]).to.not.have.property(
       'stackHeight',
     );
+  });
+  it('should preserve the SIMD-0291 commissionBps field on block rewards', () => {
+    const block = {
+      blockHeight: 100n,
+      blockTime: 1_700_000_000n,
+      blockhash: ADDRESS,
+      parentSlot: 99n,
+      previousBlockhash: ADDRESS,
+      rewards: [
+        {
+          commission: 6,
+          commissionBps: 550,
+          lamports: 1000n,
+          postBalance: 50000n,
+          pubkey: ADDRESS,
+          rewardType: 'Voting',
+        },
+      ],
+    } as unknown as Parameters<typeof mapBlockBase>[0];
+
+    const result = mapBlockBase(block);
+
+    expect(result.rewards?.[0].commissionBps).to.eq(550);
+    expect(result.rewards?.[0]).to.include({commission: 6});
+  });
+  it('should leave commissionBps undefined when the RPC response omits it', () => {
+    const block = {
+      blockHeight: 100n,
+      blockTime: 1_700_000_000n,
+      blockhash: ADDRESS,
+      parentSlot: 99n,
+      previousBlockhash: ADDRESS,
+      rewards: [
+        {
+          commission: null,
+          lamports: 1000n,
+          postBalance: 50000n,
+          pubkey: ADDRESS,
+          rewardType: 'Fee',
+        },
+      ],
+    } as unknown as Parameters<typeof mapBlockBase>[0];
+
+    const result = mapBlockBase(block);
+
+    expect(result.rewards?.[0].commissionBps).to.be.undefined;
+  });
+  it('should keep an explicit null commissionBps', () => {
+    const block = {
+      blockHeight: 100n,
+      blockTime: 1_700_000_000n,
+      blockhash: ADDRESS,
+      parentSlot: 99n,
+      previousBlockhash: ADDRESS,
+      rewards: [
+        {
+          commission: null,
+          commissionBps: null,
+          lamports: 1000n,
+          postBalance: 50000n,
+          pubkey: ADDRESS,
+          rewardType: 'Fee',
+        },
+      ],
+    } as unknown as Parameters<typeof mapBlockBase>[0];
+
+    const result = mapBlockBase(block);
+
+    expect(result.rewards?.[0]).to.have.property('commissionBps', null);
   });
 });

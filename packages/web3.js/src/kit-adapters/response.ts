@@ -217,6 +217,7 @@ type RawSimulatedTransactionResponse = Readonly<{
 
 type RawBlockReward = Readonly<{
   commission?: number | null;
+  commissionBps?: number | bigint | null;
   lamports: number | bigint;
   postBalance: number | bigint | null;
   pubkey: string;
@@ -483,6 +484,10 @@ function isRpcParsedInnerInstructions(
 function mapBlockRewards(rewards: readonly RawBlockReward[] | undefined) {
   return rewards?.map(reward => ({
     commission: reward.commission,
+    commissionBps:
+      reward.commissionBps == null
+        ? reward.commissionBps
+        : Number(reward.commissionBps),
     lamports: coerceNumericToBigInt(reward.lamports, 'lamports'),
     postBalance:
       reward.postBalance == null
