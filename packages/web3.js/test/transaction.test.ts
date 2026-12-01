@@ -9,8 +9,10 @@ import {
   lamports,
   sequentialInstructionPlan,
   singleInstructionPlan,
+  SOLANA_ERROR__CODECS__EXPECTED_DECODER_TO_CONSUME_ENTIRE_BYTE_ARRAY,
   SOLANA_ERROR__SIGNER__EXPECTED_TRANSACTION_PARTIAL_SIGNER,
   SOLANA_ERROR__TRANSACTION__NONCE_ACCOUNT_CANNOT_BE_IN_LOOKUP_TABLE,
+  SolanaError,
   type Blockhash,
   type Instruction as KitInstruction,
 } from '@solana/kit';
@@ -2221,6 +2223,89 @@ describe('VersionedTransaction', () => {
       expect(() => {
         VersionedTransaction.deserialize(nonCanonical);
       }).to.throw('Invalid message version for a signatures-first transaction');
+    });
+
+    it('rejects bytes after a v1 transaction', async () => {
+      const payer = await generateKeypair();
+      const recentBlockhash = await generateBlockhash();
+      const message = new TransactionMessage({
+        payerKey: payer.publicKey,
+        recentBlockhash,
+        instructions: [],
+      }).compileToV1Message({priorityFeeLamports: 1_000n});
+      const transaction = new VersionedTransaction(message);
+      await transaction.sign([payer]);
+      const serialized = transaction.serialize();
+      const serializedMessage = message.serialize();
+
+      for (const trailingLength of [1, 64]) {
+        const withTrailingBytes = new Uint8Array(
+          serialized.length + trailingLength,
+        );
+        withTrailingBytes.set(serialized);
+        expect(() => {
+          VersionedTransaction.deserialize(withTrailingBytes);
+        }).toThrow(
+          new SolanaError(
+            SOLANA_ERROR__CODECS__EXPECTED_DECODER_TO_CONSUME_ENTIRE_BYTE_ARRAY,
+            {
+              expectedLength: serializedMessage.length,
+              numExcessBytes: trailingLength,
+            },
+          ),
+        );
+      }
+    });
+
+    it('rejects a mainnet v1 transaction followed by one extra byte', () => {
+      const serialized = new Uint8Array(
+        Buffer.from(
+          'gQEAAA8AAABiq0Gwotg0FHnTqmYkLsNUVdhaqWklinCpz9V56nijXwABDQTq3/TfkvSKmiwAes6z+SHi/yMLeT0G9FMAu0RBJDSihgEAAAAAAAAAAAAAgAAAJRj3pIO/uEv1j1WhsXDhzhCsU3gBEfIhW2Lz1+P3hfBqgcotlwhhuF0OZ10H5wnFj/BjnU7aGyYl9MSex1GcBA==',
+          'base64',
+        ),
+      );
+      const deserialized = VersionedTransaction.deserialize(serialized);
+      expect(deserialized.version).to.eq(1);
+      expect(deserialized.serialize()).to.eql(serialized);
+
+      const withTrailingByte = new Uint8Array(serialized.length + 1);
+      withTrailingByte.set(serialized);
+      expect(() => {
+        VersionedTransaction.deserialize(withTrailingByte);
+      }).toThrow(
+        new SolanaError(
+          SOLANA_ERROR__CODECS__EXPECTED_DECODER_TO_CONSUME_ENTIRE_BYTE_ARRAY,
+          {expectedLength: serialized.length - 64, numExcessBytes: 1},
+        ),
+      );
+    });
+
+    it('rejects a v1 transaction with more signatures than its header requires', async () => {
+      const payer = await generateKeypair();
+      const recentBlockhash = await generateBlockhash();
+      const message = new TransactionMessage({
+        payerKey: payer.publicKey,
+        recentBlockhash,
+        instructions: [],
+      }).compileToV1Message();
+      const transaction = new VersionedTransaction(message);
+      await transaction.sign([payer]);
+      const serialized = transaction.serialize();
+
+      const withExtraSignature = new Uint8Array(serialized.length + 64);
+      withExtraSignature.set(serialized);
+      withExtraSignature.set(transaction.signatures[0], serialized.length);
+      expect(() => {
+        VersionedTransaction.deserialize(withExtraSignature);
+      }).toThrow(
+        new SolanaError(
+          SOLANA_ERROR__CODECS__EXPECTED_DECODER_TO_CONSUME_ENTIRE_BYTE_ARRAY,
+          {
+            expectedLength: transaction.message.serialize().length,
+            numExcessBytes: 64,
+          },
+        ),
+      );
     });
 
     it('signs a v1 transaction', async () => {

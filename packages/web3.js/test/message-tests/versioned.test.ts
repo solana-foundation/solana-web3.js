@@ -1,6 +1,17 @@
+import {
+  blockhash,
+  SOLANA_ERROR__CODECS__EXPECTED_DECODER_TO_CONSUME_ENTIRE_BYTE_ARRAY,
+  SolanaError,
+} from '@solana/kit';
 import {describe, expect, it} from 'vitest';
 
-import {VersionedMessage} from '../../src/message';
+import {MessageV1, VersionedMessage} from '../../src/message';
+import {getUniqueAddress} from '../utils/address';
+
+// Base58-encoded SHA-256 digest of "test".
+const TEST_RECENT_BLOCKHASH = blockhash(
+  'Bjj4AWTNrjQVHqgWbP2XaxXz4DYH1WZMyERHxsad7b2w',
+);
 
 describe('VersionedMessage', () => {
   it('deserializeMessageVersion', () => {
@@ -23,6 +34,26 @@ describe('VersionedMessage', () => {
       VersionedMessage.deserialize(bufferWithV2Prefix);
     }).to.throw(
       'Transaction message version 2 deserialization is not supported',
+    );
+  });
+
+  it('rejects bytes after a version 1 message', () => {
+    const serialized = MessageV1.compile({
+      instructions: [],
+      payerKey: getUniqueAddress(),
+      recentBlockhash: TEST_RECENT_BLOCKHASH,
+    }).serialize();
+    expect(VersionedMessage.deserialize(serialized).version).to.eq(1);
+
+    const withTrailingByte = new Uint8Array(serialized.length + 1);
+    withTrailingByte.set(serialized);
+    expect(() => {
+      VersionedMessage.deserialize(withTrailingByte);
+    }).toThrow(
+      new SolanaError(
+        SOLANA_ERROR__CODECS__EXPECTED_DECODER_TO_CONSUME_ENTIRE_BYTE_ARRAY,
+        {expectedLength: serialized.length, numExcessBytes: 1},
+      ),
     );
   });
 });

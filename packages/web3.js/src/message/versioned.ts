@@ -32,6 +32,9 @@ export const VersionedMessage = {
         `Transaction message version ${version} deserialization is not supported`,
       );
     }
+    if (version === 1) {
+      return MessageV1.deserialize(serializedMessage);
+    }
     const decoded = MESSAGE_DECODER.decode(toUint8ArrayView(serializedMessage));
     if (decoded.version === 'legacy') {
       return Message.fromCompiledMessage(decoded);

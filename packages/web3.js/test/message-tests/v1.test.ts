@@ -2,6 +2,8 @@ import {
   AccountRole,
   blockhash,
   getCompiledTransactionMessageDecoder,
+  SOLANA_ERROR__CODECS__EXPECTED_DECODER_TO_CONSUME_ENTIRE_BYTE_ARRAY,
+  SolanaError,
   sequentialInstructionPlan,
   type Instruction as KitInstruction,
 } from '@solana/kit';
@@ -351,6 +353,18 @@ describe('MessageV1', () => {
       MessageV1.deserialize(MessageV0.compile(compileArgs).serialize());
     }).to.throw(
       'Expected versioned message with version 1 but found version 0',
+    );
+
+    const serialized = MessageV1.compile(compileArgs).serialize();
+    const withTrailingByte = new Uint8Array(serialized.length + 1);
+    withTrailingByte.set(serialized);
+    expect(() => {
+      MessageV1.deserialize(withTrailingByte);
+    }).toThrow(
+      new SolanaError(
+        SOLANA_ERROR__CODECS__EXPECTED_DECODER_TO_CONSUME_ENTIRE_BYTE_ARRAY,
+        {expectedLength: serialized.length, numExcessBytes: 1},
+      ),
     );
   });
 
