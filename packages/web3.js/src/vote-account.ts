@@ -338,8 +338,6 @@ function normalizePriorVoters({
 }
 
 function commissionPercentFromBps(commissionBps: number): number {
-  // Matches Agave's `bps.div_ceil(100).min(255)`: round the basis points up to
-  // the next whole percent, then clamp to the legacy u8 commission ceiling.
   return Math.min(Math.ceil(commissionBps / 100), 0xff);
 }
 
