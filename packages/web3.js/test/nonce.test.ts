@@ -54,8 +54,11 @@ describe('Nonce', function () {
     });
 
     afterEach(async () => {
-      await server.stop();
-      await restoreSubscriptions(connection);
+      try {
+        await server.stop();
+      } finally {
+        await restoreSubscriptions(connection);
+      }
     });
   }
 
