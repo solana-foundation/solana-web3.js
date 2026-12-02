@@ -49,6 +49,8 @@ import {
 const SUBSCRIPTION_CHANNEL_CLOSE_CODE_NORMAL = 1000;
 const SUBSCRIPTION_CHANNEL_CLOSE_CODE_UNEXPECTED = 1006;
 const SUBSCRIPTION_CHANNEL_IDLE_CLOSE_DELAY_MS = 500;
+const SUBSCRIPTION_CHANNEL_RECONNECT_BASE_DELAY_MS = 1_000;
+const SUBSCRIPTION_CHANNEL_RECONNECT_MAX_DELAY_MS = 30_000;
 
 type StableSubscriptions = SubscriptionClient<SolanaRpcSubscriptionsApi>;
 
@@ -338,6 +340,8 @@ export class KitSubscriptionRuntime<
   private _channel: SubscriptionChannel | null = null;
   private _channelAbortController: AbortController | null = null;
   private _channelIdleTimeout: ReturnType<typeof setTimeout> | null = null;
+  private _channelReconnectAttempts = 0;
+  private _channelReconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private readonly _createSubscriptionChannel: ReturnType<
     typeof createSubscriptionChannel
   >;
@@ -390,50 +394,25 @@ export class KitSubscriptionRuntime<
   }
 
   ensureConnected(): void {
-    if (this._channelAbortController !== null) {
+    if (
+      this._channelAbortController !== null ||
+      this._channelReconnectTimeout !== null
+    ) {
       return;
     }
-
-    const abortController = new AbortController();
-    this._channelAbortController = abortController;
-    void this._createSubscriptionChannel({
-      abortSignal: abortController.signal,
-    })
-      .then(channel => {
-        if (
-          this._channelAbortController !== abortController ||
-          abortController.signal.aborted
-        ) {
-          return;
-        }
-        this._channel = channel;
-        channel.on(
-          'error',
-          error => {
-            if (this._channelAbortController !== abortController) {
-              return;
-            }
-            this._disconnectChannel(
-              SUBSCRIPTION_CHANNEL_CLOSE_CODE_UNEXPECTED,
-              error instanceof Error ? error : new Error(String(error)),
-            );
-          },
-          {signal: abortController.signal},
-        );
-        this._callbacks.onConnected();
-      })
-      .catch(error => {
-        if (
-          this._channelAbortController !== abortController ||
-          abortController.signal.aborted
-        ) {
-          return;
-        }
-        this._disconnectChannel(
-          SUBSCRIPTION_CHANNEL_CLOSE_CODE_UNEXPECTED,
-          error instanceof Error ? error : new Error(String(error)),
-        );
-      });
+    if (this._channelReconnectAttempts === 0) {
+      this._connectChannel();
+      return;
+    }
+    const delayMs = Math.min(
+      SUBSCRIPTION_CHANNEL_RECONNECT_BASE_DELAY_MS *
+        2 ** (this._channelReconnectAttempts - 1),
+      SUBSCRIPTION_CHANNEL_RECONNECT_MAX_DELAY_MS,
+    );
+    this._channelReconnectTimeout = setTimeout(() => {
+      this._channelReconnectTimeout = null;
+      this._connectChannel();
+    }, delayMs);
   }
 
   openSubscription(spec: SubscriptionSpec): Promise<SubscriptionHandle> {
@@ -665,6 +644,11 @@ export class KitSubscriptionRuntime<
   }
 
   scheduleIdleClose(): void {
+    if (this._channelReconnectTimeout !== null) {
+      clearTimeout(this._channelReconnectTimeout);
+      this._channelReconnectTimeout = null;
+    }
+    this._channelReconnectAttempts = 0;
     if (this._channel === null || this._channelIdleTimeout !== null) {
       return;
     }
@@ -745,11 +729,58 @@ export class KitSubscriptionRuntime<
     };
   }
 
+  private _connectChannel(): void {
+    const abortController = new AbortController();
+    this._channelAbortController = abortController;
+    void this._createSubscriptionChannel({
+      abortSignal: abortController.signal,
+    })
+      .then(channel => {
+        if (
+          this._channelAbortController !== abortController ||
+          abortController.signal.aborted
+        ) {
+          return;
+        }
+        this._channel = channel;
+        this._channelReconnectAttempts = 0;
+        channel.on(
+          'error',
+          error => {
+            if (this._channelAbortController !== abortController) {
+              return;
+            }
+            this._disconnectChannel(
+              SUBSCRIPTION_CHANNEL_CLOSE_CODE_UNEXPECTED,
+              error instanceof Error ? error : new Error(String(error)),
+            );
+          },
+          {signal: abortController.signal},
+        );
+        this._callbacks.onConnected();
+      })
+      .catch(error => {
+        if (
+          this._channelAbortController !== abortController ||
+          abortController.signal.aborted
+        ) {
+          return;
+        }
+        this._disconnectChannel(
+          SUBSCRIPTION_CHANNEL_CLOSE_CODE_UNEXPECTED,
+          error instanceof Error ? error : new Error(String(error)),
+        );
+      });
+  }
+
   private _disconnectChannel(code: number, error?: Error): void {
     const abortController = this._channelAbortController;
     this._channel = null;
     this._channelAbortController = null;
     this.cancelIdleClose();
+    if (code === SUBSCRIPTION_CHANNEL_CLOSE_CODE_UNEXPECTED) {
+      this._channelReconnectAttempts++;
+    }
     if (abortController != null && !abortController.signal.aborted) {
       abortController.abort();
     }
