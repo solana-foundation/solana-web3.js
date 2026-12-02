@@ -3,6 +3,7 @@ import {isDeepStrictEqual} from 'node:util';
 
 export type MockHttpResponse = {
   statusCode: number;
+  statusMessage?: string;
   headers?: Record<string, string>;
   body?: string;
 };
@@ -10,9 +11,18 @@ export type MockHttpResponse = {
 type MockHttpRule = {
   body: Record<string, unknown>;
   headers: Record<string, string>;
+  optional: boolean;
   respond: () => MockHttpResponse | Promise<MockHttpResponse>;
   requestCount: number;
 };
+
+function describeRequest(body: unknown): string {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return JSON.stringify(body) ?? String(body);
+  }
+  const {method, params} = body as Record<string, unknown>;
+  return `${String(method)} ${JSON.stringify(params) ?? '(any params)'}`;
+}
 
 function isBodyMatch(
   received: unknown,
@@ -58,7 +68,9 @@ async function readJsonBody(request: IncomingMessage): Promise<unknown> {
  * Every top-level key of a rule's body must deep-equal the request's value for
  * that key, so `params` must match exactly; keys the rule omits (such as `id`)
  * are ignored. Request headers need only include the rule's headers. Each rule
- * answers one request, in registration order. Unmatched requests receive a 503.
+ * answers one request, in registration order. Unmatched requests receive a 503
+ * whose status text describes the request. `stop()` throws if a rule that is
+ * not `optional` never answered a request.
  */
 export class MockHttpServer {
   private rules: MockHttpRule[] = [];
@@ -67,10 +79,12 @@ export class MockHttpServer {
   addRule({
     body,
     headers = {},
+    optional = false,
     respond,
   }: {
     body: Record<string, unknown>;
     headers?: Record<string, string>;
+    optional?: boolean;
     respond: MockHttpRule['respond'];
   }): Promise<void> {
     this.rules.push({
@@ -81,6 +95,7 @@ export class MockHttpServer {
           value,
         ]),
       ),
+      optional,
       respond,
       requestCount: 0,
     });
@@ -90,8 +105,8 @@ export class MockHttpServer {
   async start(port: number) {
     const server = createServer((request, response) => {
       this.handle(request).then(
-        ({statusCode, headers, body}) => {
-          response.writeHead(statusCode, headers);
+        ({statusCode, statusMessage, headers, body}) => {
+          response.writeHead(statusCode, statusMessage, headers);
           response.end(body);
         },
         (error: unknown) => {
@@ -111,14 +126,25 @@ export class MockHttpServer {
   }
 
   async stop() {
+    const unusedRules = this.rules.filter(
+      rule => !rule.optional && rule.requestCount === 0,
+    );
     this.rules = [];
     const server = this.server;
     this.server = undefined;
-    if (!server) return;
-    await new Promise<void>(resolve => {
-      server.close(() => resolve());
-      server.closeAllConnections();
-    });
+    if (server) {
+      await new Promise<void>(resolve => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    }
+    if (unusedRules.length > 0) {
+      throw new Error(
+        `Mock RPC rules were never requested:\n${unusedRules
+          .map(rule => `  ${describeRequest(rule.body)}`)
+          .join('\n')}`,
+      );
+    }
   }
 
   private async handle(request: IncomingMessage): Promise<MockHttpResponse> {
@@ -133,7 +159,14 @@ export class MockHttpServer {
         : [];
     const rule = matchingRules.find(candidate => candidate.requestCount === 0);
     if (!rule) {
-      return {statusCode: 503, body: 'Request for unmocked endpoint'};
+      return {
+        statusCode: 503,
+        statusMessage: `Unmocked request: ${describeRequest(body)}`.replace(
+          /[^\t\x20-\x7e]/g,
+          '?',
+        ),
+        body: 'Request for unmocked endpoint',
+      };
     }
     rule.requestCount += 1;
     return await rule.respond();
