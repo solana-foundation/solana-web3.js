@@ -21,7 +21,6 @@ catalog:
   '@solana/signers': ^8.6.0
 
 overrides:
-  glob: ^14.0.2
   terser: ^5.51.4
   toml: ^5.0.1
 
