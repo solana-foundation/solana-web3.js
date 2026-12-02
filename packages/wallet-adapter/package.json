@@ -69,23 +69,23 @@
   "devDependencies": {
     "@solana/kit": "catalog:",
     "@solana/kit-plugin-wallet": "^0.23.0",
-    "@solana/surfpool": "^1.7.0",
+    "@solana/surfpool": "catalog:",
     "@solana/test-wallet": "workspace:*",
     "@solana/web3.js": "workspace:*",
     "@testing-library/react": "^16.3.2",
-    "@types/node": "26.6.11",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "^6.3.0",
-    "@vitest/browser-playwright": "5.1.2",
-    "@wallet-standard/app": "^1.1.1",
+    "@vitest/browser-playwright": "catalog:",
+    "@wallet-standard/app": "catalog:",
     "jsdom": "^31.0.1",
     "playwright": "^1.65.1",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "typescript": "^5.9.3",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
     "vite": "^8.4.0",
-    "vitest": "^5.1.2"
+    "vitest": "catalog:"
   },
   "publishConfig": {
     "access": "public"
@@ -100,8 +100,8 @@
   },
   "dependencies": {
     "@solana/kit-plugin-wallet": "^0.23.0",
-    "@solana/wallet-standard-features": "^1.5.0",
-    "@solana/wallet-standard-util": "^1.2.0",
+    "@solana/wallet-standard-features": "catalog:",
+    "@solana/wallet-standard-util": "catalog:",
     "@wallet-standard/ui": "^1.0.3",
     "@wallet-standard/ui-registry": "^1.1.1"
   }

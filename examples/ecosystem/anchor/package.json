@@ -21,8 +21,8 @@
     "@solana/web3.js": "workspace:*"
   },
   "devDependencies": {
-    "@solana/surfpool": "^1.7.0",
-    "@types/node": "26.6.11",
-    "typescript": "^5.9.3"
+    "@solana/surfpool": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
   }
 }

@@ -23,14 +23,14 @@
   },
   "dependencies": {
     "@solana/kit": "catalog:",
-    "@solana/wallet-standard-util": "^1.2.0",
+    "@solana/wallet-standard-util": "catalog:",
     "@wallet-standard/errors": "^0.1.2",
     "@wallet-standard/wallet": "^1.1.0"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "catalog:",
     "esbuild": "^0.28.2",
-    "typescript": "^5.9.3",
-    "vitest": "^5.1.2"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

@@ -49,9 +49,9 @@
   },
   "devDependencies": {
     "@solana/web3.js": "workspace:*",
-    "@types/node": "26.6.11",
-    "typescript": "^5.9.3",
-    "vitest": "^5.1.2"
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   },
   "publishConfig": {
     "access": "public"
