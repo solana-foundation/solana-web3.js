@@ -68,7 +68,6 @@
   },
   "devDependencies": {
     "@solana/kit": "catalog:",
-    "@solana/kit-plugin-wallet": "^0.23.0",
     "@solana/surfpool": "catalog:",
     "@solana/test-wallet": "workspace:*",
     "@solana/web3.js": "workspace:*",
