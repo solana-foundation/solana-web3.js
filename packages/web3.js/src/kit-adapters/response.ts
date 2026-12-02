@@ -678,17 +678,15 @@ function version1MessageFromResponse(
 
 function isVersion0Message(
   version: TransactionVersion | undefined,
-  message: TypedMessageSource,
-): message is TypedVersion0MessageSource {
-  void message;
+  _message: TypedMessageSource,
+): _message is TypedVersion0MessageSource {
   return version === 0;
 }
 
 function isVersion1Message(
   version: TransactionVersion | undefined,
-  message: TypedMessageSource,
-): message is TypedVersion1MessageSource {
-  void message;
+  _message: TypedMessageSource,
+): _message is TypedVersion1MessageSource {
   return version === 1;
 }
 
