@@ -45,7 +45,7 @@
     "styles.css"
   ],
   "engines": {
-    "node": ">=20.18.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "compile:js": "tsc --build",

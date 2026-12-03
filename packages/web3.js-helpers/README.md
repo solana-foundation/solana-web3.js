@@ -10,7 +10,7 @@ Once published:
 npm install @solana/web3.js-helpers @solana/web3.js
 ```
 
-The package is ESM and requires Node >=20.18.0.
+The package is ESM and requires Node `^22.22.2 || ^24.15.0 || >=26.0.0`.
 
 ## Usage
 

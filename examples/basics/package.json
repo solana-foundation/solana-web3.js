@@ -5,7 +5,7 @@
   "description": "Node scripts showing common @solana/web3.js v3 operations",
   "type": "module",
   "engines": {
-    "node": ">=22.18.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "start:system-transfer": "node src/system-transfer.ts",
