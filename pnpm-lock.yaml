@@ -122,8 +122,8 @@ importers:
   examples/ecosystem/anchor:
     dependencies:
       '@anchor-lang/core':
-        specifier: 2.0.0-rc.2
-        version: 2.0.0-rc.2(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10)
+        specifier: 2.0.0-rc.4
+        version: 2.0.0-rc.4(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10)
       '@solana-program/token':
         specifier: 'catalog:'
         version: 0.18.0(@solana/kit@8.6.0(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))
@@ -375,12 +375,12 @@ importers:
 
 packages:
 
-  '@anchor-lang/core@2.0.0-rc.2':
-    resolution: {integrity: sha512-C6T2NT/XydGb+pCWaGGMVkcYGGzLbbD5HOKAOqFHthH3xunmYXXlsUnhLNO0NXry3qD1HwZxniRkQi+lVJp1zQ==}
+  '@anchor-lang/core@2.0.0-rc.4':
+    resolution: {integrity: sha512-fMPUkqxeZv6J314oJnf/3crs9ce8oIVVT1CLKYuzFA3q059W7fOu4F2xy9KAb53Qj3NZGDa/O9BidfvqrXEhrg==}
     engines: {node: '>=22.12'}
 
-  '@anchor-lang/errors@2.0.0-rc.2':
-    resolution: {integrity: sha512-RVNGhPuttIXYQdIHzuhaQrAuEje5b02q2QurQOJw4TxrcQtmmrmfJNTMIIeIJmcJ53Bb5JmtQS1rE9hGEX71Cg==}
+  '@anchor-lang/errors@2.0.0-rc.4':
+    resolution: {integrity: sha512-fwWzzo0d++D9LdK9QK9ZmCZqsNOCnf0UnZGZt9a8z9O6cRAJqKF1b4vsVDFStZI+4vmA7X3j3YTcIPSthxfvNA==}
     engines: {node: '>=10'}
 
   '@babel/code-frame@7.29.7':
@@ -393,6 +393,10 @@ packages:
 
   '@babel/runtime@7.29.13':
     resolution: {integrity: sha512-v+oN26xP4YIlQsbQ/CbTH1WG5m/l/DjKKZNy/Kp3f/AFvbgt7Em/D0FeMM3O2hX0YzeN2M16W8lOpyhIkfCBcQ==}
+    engines: {node: '>=6.9.0'}
+
+  '@babel/runtime@7.29.16':
+    resolution: {integrity: sha512-LKBjGopxrQE0aFucNL69OyyyF143MOWUULEOftU3oCgyD35Sy84UUpVnt/sNvTb7ZmCyALSt7om+fojlW35zYQ==}
     engines: {node: '>=6.9.0'}
 
   '@blazediff/core@1.10.0':
@@ -2618,9 +2622,9 @@ packages:
 
 snapshots:
 
-  '@anchor-lang/core@2.0.0-rc.2(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10)':
+  '@anchor-lang/core@2.0.0-rc.4(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10)':
     dependencies:
-      '@anchor-lang/errors': 2.0.0-rc.2
+      '@anchor-lang/errors': 2.0.0-rc.4
       '@solana-program/program-metadata': 0.9.4(@solana/kit@8.6.0(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))
       '@solana-program/system': 0.14.1(@solana/kit@8.6.0(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))
       '@solana-program/token': 0.16.1(@solana/kit@8.6.0(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))
@@ -2633,7 +2637,7 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@anchor-lang/errors@2.0.0-rc.2': {}
+  '@anchor-lang/errors@2.0.0-rc.4': {}
 
   '@babel/code-frame@7.29.7':
     dependencies:
@@ -2644,6 +2648,8 @@ snapshots:
   '@babel/helper-validator-identifier@7.29.7': {}
 
   '@babel/runtime@7.29.13': {}
+
+  '@babel/runtime@7.29.16': {}
 
   '@blazediff/core@1.10.0': {}
 
@@ -3721,7 +3727,7 @@ snapshots:
   '@testing-library/dom@10.4.1':
     dependencies:
       '@babel/code-frame': 7.29.7
-      '@babel/runtime': 7.29.13
+      '@babel/runtime': 7.29.16
       '@types/aria-query': 5.0.4
       aria-query: 5.3.0
       dom-accessibility-api: 0.5.16

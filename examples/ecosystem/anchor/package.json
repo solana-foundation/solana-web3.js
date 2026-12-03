@@ -16,7 +16,7 @@
     "test:typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@anchor-lang/core": "2.0.0-rc.2",
+    "@anchor-lang/core": "2.0.0-rc.4",
     "@solana-program/token": "catalog:",
     "@solana/web3.js": "workspace:*"
   },
