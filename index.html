@@ -77,14 +77,14 @@ Looking for Legacy <code>@solana/web3.js</code> (v.1.x)? That code exists on the
 <h2 id="compatibility" class="tsd-anchor-link">Compatibility<a href="#compatibility" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <p><code>@solana/web3.js</code> v3 publishes separate builds for Node.js, browsers, and React Native.</p>
 <ul>
-<li>Node.js: supported on Node 20.18.0 or newer. This matches the package <code>engines</code> field and is the runtime floor the project tests against.</li>
+<li>Node.js: supported on Node 22.22.2+, 24.15.0+, and 26+. This matches the package <code>engines</code> field, and CI tests each of these lines.</li>
 <li>Browsers: supported in modern evergreen browsers with <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt"><code>BigInt</code></a> support. The distributed browser bundles target modern JavaScript engines; older browsers are not a compatibility target unless your application transpiles and polyfills this package itself.</li>
 <li>React Native: supported on runtimes with <code>BigInt</code> support, such as <a href="https://reactnative.dev/blog/2022/07/08/hermes-as-the-default">Hermes</a>.</li>
 <li>Other runtimes: may work if they provide the required language features and web APIs, but they are not part of the supported compatibility contract.</li>
 </ul>
 <p>If you are loading the IIFE bundle directly in a page, treat it as a modern-browser build rather than a legacy compatibility bundle.</p>
 <h2 id="development-environment-setup" class="tsd-anchor-link">Development environment setup<a href="#development-environment-setup" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
-<p>This repository is developed against Node.js 20.18.0 or newer and uses <code>pnpm</code> for local development.</p>
+<p>This repository is developed against Node.js 22.22.2+, 24.15.0+, or 26+ and uses <code>pnpm</code> for local development.</p>
 <p>To install dependencies:</p>
 <pre><code class="shell"><span class="hl-0">$</span><span class="hl-1"> </span><span class="hl-2">pnpm</span><span class="hl-1"> </span><span class="hl-2">install</span>
 </code><button type="button">Copy</button></pre>
