@@ -6128,9 +6128,6 @@ export class Connection
 
   /**
    * Simulate a transaction
-   *
-   * @deprecated Instead, call {@link simulateTransaction} with {@link
-   * VersionedTransaction} and {@link SimulateTransactionConfig} parameters
    */
   simulateTransaction(
     transactionOrMessage: Transaction | Message,
@@ -6346,10 +6343,7 @@ export class Connection
   }
 
   /**
-   * Sign and send a transaction
-   *
-   * @deprecated Instead, call {@link sendTransaction} with a {@link
-   * VersionedTransaction}
+   * Fetch a recent blockhash, sign the transaction with `signers`, and send it
    */
   sendTransaction(
     transaction: Transaction,
