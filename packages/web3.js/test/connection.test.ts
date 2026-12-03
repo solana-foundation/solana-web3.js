@@ -9738,7 +9738,7 @@ describe('Connection', function () {
       }
     });
 
-    // waits 30s for cache timeout
+    // waits for blockhash cache timeout
     it('transaction', {timeout: 45 * 1000}, async () => {
       connection._commitment = 'confirmed';
 
