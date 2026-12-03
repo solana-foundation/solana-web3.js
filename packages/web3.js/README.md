@@ -96,7 +96,7 @@ Include:
 
 `@solana/web3.js` v3 publishes separate builds for Node.js, browsers, and React Native.
 
-- Node.js: supported on Node 22.22.2+, 24.15.0+, and 26+. This matches the package `engines` field, and CI tests the Node 22 floor.
+- Node.js: supported on Node 22.22.2+, 24.15.0+, and 26+. This matches the package `engines` field, and CI tests each of these lines.
 - Browsers: supported in modern evergreen browsers with [`BigInt`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt) support. The distributed browser bundles target modern JavaScript engines; older browsers are not a compatibility target unless your application transpiles and polyfills this package itself.
 - React Native: supported on runtimes with `BigInt` support, such as [Hermes](https://reactnative.dev/blog/2022/07/08/hermes-as-the-default).
 - Other runtimes: may work if they provide the required language features and web APIs, but they are not part of the supported compatibility contract.

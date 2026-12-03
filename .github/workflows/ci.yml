@@ -165,10 +165,14 @@ jobs:
       - name: Run Integration Tests
         run: pnpm --filter @solana/wallet-adapter run test:live
 
-  node-floor:
-    name: Node 22 - Smoke and Install
+  node-versions:
+    name: Node ${{ matrix.node }} - Smoke and Install
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -176,7 +180,7 @@ jobs:
       - name: Install Dependencies
         uses: ./.github/workflows/actions/install-dependencies
         with:
-          version: '22'
+          version: ${{ matrix.node }}
 
       - name: Build web3.js
         run: pnpm --filter @solana/web3.js run compile:typedefs && pnpm --filter @solana/web3.js run compile:js
