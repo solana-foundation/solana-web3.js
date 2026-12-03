@@ -5,7 +5,7 @@
   "description": "Swap on Orca Whirlpools with @anchor-lang/core 2 and @solana/web3.js v3 on an embedded Surfpool forked from mainnet",
   "type": "module",
   "engines": {
-    "node": ">=22.18.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "start": "node src/swap.ts",

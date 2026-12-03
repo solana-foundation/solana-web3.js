@@ -12,7 +12,7 @@ The familiar v1 providers, hooks, components and error classes, implemented on [
 npm install @solana/wallet-adapter @solana/web3.js @solana/kit
 ```
 
-The package is ESM and requires Node >=20.18.0. The React entries need React and React DOM ^19.3.1, the range supported by Kit's wallet plugin.
+The package is ESM and requires Node `^22.22.2 || ^24.15.0 || >=26.0.0`. The React entries need React and React DOM ^19.3.1, the range supported by Kit's wallet plugin.
 
 ## Quick start
 
