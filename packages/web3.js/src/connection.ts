@@ -20,7 +20,6 @@ import {
   isSolanaError,
   lamports as rpcLamports,
   SolanaError,
-  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
   SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
   type Address,
   type GetAgGenesisCertApi,
@@ -468,12 +467,6 @@ type Overwrite<T, U extends Partial<Record<keyof T, unknown>>> = Omit<
   keyof U
 > &
   U;
-
-type JsonRpcErrorLike = Readonly<{
-  code: unknown;
-  data?: unknown;
-  message: string;
-}>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -2032,31 +2025,72 @@ function createFetchRpcTransport(
   });
 }
 
+function convertSafeBigIntsToNumbers(value: unknown): unknown {
+  if (typeof value === 'bigint') {
+    const asNumber = Number(value);
+    return Number.isSafeInteger(asNumber) ? asNumber : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(convertSafeBigIntsToNumbers);
+  }
+  if (isRecord(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        key,
+        convertSafeBigIntsToNumbers(entry),
+      ]),
+    );
+  }
+  return value;
+}
+
+/**
+ * Wraps a transport so that JSON-RPC error responses reject with a
+ * `SolanaJSONRPCError` carrying the server's `code`, `message` and `data`,
+ * before Kit converts them into a `SolanaError`. Integers that fit in a
+ * `number` are reported as numbers, matching the JSON the server sent.
+ */
+function createSolanaJSONRPCErrorTransport(
+  transport: RpcTransport,
+): RpcTransport {
+  return async <TResponse>(
+    request: Parameters<RpcTransport>[0],
+  ): Promise<TResponse> => {
+    const response = await transport<TResponse>(request);
+    if (
+      isRecord(response) &&
+      isRecord(response.error) &&
+      typeof response.error.message === 'string'
+    ) {
+      const {code, data, message} = response.error;
+      throw new SolanaJSONRPCError({
+        code: convertSafeBigIntsToNumbers(code),
+        data: convertSafeBigIntsToNumbers(data),
+        message,
+      });
+    }
+    return response;
+  };
+}
+
 function createKitRpcClient(url: string, config: RpcTransportConfig) {
-  const typedTransport = createRpcTransport(url, config);
+  const transport = createRpcTransport(url, config);
+  const api = createSolanaRpcApi({
+    ...DEFAULT_RPC_CONFIG,
+    // Match Kit's client-side default commitment when unspecified.
+    defaultCommitment: config.commitment ?? 'confirmed',
+  });
   return {
+    rpc: createRpc({api, transport}),
     typedRpc: createRpc({
-      api: createSolanaRpcApi({
-        ...DEFAULT_RPC_CONFIG,
-        // Match Kit's client-side default commitment when unspecified.
-        defaultCommitment: config.commitment ?? 'confirmed',
-      }),
-      transport: typedTransport,
+      api,
+      transport: createSolanaJSONRPCErrorTransport(transport),
     }),
   };
 }
 
-function isJsonRpcErrorLike(value: unknown): value is JsonRpcErrorLike {
-  return (
-    !!value &&
-    typeof value === 'object' &&
-    'code' in value &&
-    typeof (value as {message?: unknown}).message === 'string'
-  );
-}
-
 function throwSolanaRpcErrorIfNeeded(error: unknown, context: string): never {
-  if (isJsonRpcErrorLike(error)) {
+  if (error instanceof SolanaJSONRPCError) {
     throw new SolanaJSONRPCError(error, context);
   }
   throw error;
@@ -2065,32 +2099,12 @@ function throwSolanaRpcErrorIfNeeded(error: unknown, context: string): never {
 function extractSendTransactionErrorDetails(
   error: unknown,
 ): {logs?: string[]; transactionMessage: string} | null {
-  if (
-    isSolanaError(
-      error,
-      SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
-    )
-  ) {
-    const logs =
-      error.context.logs == null
-        ? undefined
-        : error.context.logs.filter(
-            (log): log is string => typeof log === 'string',
-          );
-    const transactionMessage =
-      logs?.at(-1) ??
-      (error.cause instanceof Error ? error.cause.message : undefined) ??
-      error.message;
-
-    return {logs, transactionMessage};
-  }
-
-  if (!isJsonRpcErrorLike(error)) {
+  if (!(error instanceof SolanaJSONRPCError)) {
     return null;
   }
 
   let logs = undefined;
-  if ('data' in error && isRecord(error.data)) {
+  if (isRecord(error.data)) {
     const maybeLogs = error.data.logs;
     if (
       Array.isArray(maybeLogs) &&
@@ -3009,9 +3023,9 @@ export class Connection
       httpHeaders,
     });
 
-    const {typedRpc} = createKitRpcClient(endpoint, rpcTransportConfig);
+    const {rpc, typedRpc} = createKitRpcClient(endpoint, rpcTransportConfig);
     this._typedRpc = typedRpc;
-    this.rpc = typedRpc;
+    this.rpc = rpc;
     const subscriptionController = new ConnectionSubscriptionsController(
       this._subscriptionRegistry,
       () => this._subscriptionsRuntime,
@@ -5134,11 +5148,8 @@ export class Connection
           transactions: result.transactions.map(mapTypedFullBlockTransaction),
         }),
       });
-    } catch (e) {
-      throw new SolanaJSONRPCError(
-        e as JsonRpcErrorLike,
-        'failed to get confirmed block',
-      );
+    } catch (error) {
+      throwSolanaRpcErrorIfNeeded(error, 'failed to get confirmed block');
     }
   }
 
@@ -5200,11 +5211,8 @@ export class Connection
           ) as ParsedBlockResponse['transactions'],
         }),
       });
-    } catch (e) {
-      throw new SolanaJSONRPCError(
-        e as JsonRpcErrorLike,
-        'failed to get block',
-      );
+    } catch (error) {
+      throwSolanaRpcErrorIfNeeded(error, 'failed to get block');
     }
   }
 
@@ -6321,21 +6329,13 @@ export class Connection
       };
     } catch (error) {
       if (!useLegacySimulationError) {
-        throw new Error(
-          'failed to simulate transaction: ' +
-            (isJsonRpcErrorLike(error)
-              ? error.message
-              : error instanceof Error
-                ? error.message
-                : String(error)),
-        );
+        throwSolanaRpcErrorIfNeeded(error, 'failed to simulate transaction');
       }
 
-      const errorDetails = extractSendTransactionErrorDetails(error) ?? {
-        logs: undefined,
-        transactionMessage:
-          error instanceof Error ? error.message : String(error),
-      };
+      const errorDetails = extractSendTransactionErrorDetails(error);
+      if (errorDetails == null) {
+        throw error;
+      }
       if (errorDetails.logs) {
         const traceIndent = '\n    ';
         const logTrace = traceIndent + errorDetails.logs.join(traceIndent);
