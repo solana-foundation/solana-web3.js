@@ -454,10 +454,10 @@ const BASE58_ENCODER = getBase58Encoder();
 const BASE64_CODEC = getBase64Codec();
 
 /**
- * Attempt to use a recent blockhash for up to 30 seconds
+ * Attempt to use a recent blockhash for up to 10 seconds
  * @internal
  */
-export const BLOCKHASH_CACHE_TIMEOUT_MS = 30 * 1000;
+export const BLOCKHASH_CACHE_TIMEOUT_MS = 10 * 1000;
 
 type StoredBlockSubscriptionDispatchConfig =
   | BlockSubscriptionConfig
@@ -748,11 +748,13 @@ function coerceToBase64EncodedWireTransaction(
 export type {Commitment};
 
 /**
- * A subset of Commitment levels, which are at least optimistically confirmed
+ * A subset of Commitment levels confirmed by the cluster
  * <pre>
- *   'confirmed': Query the most recent block which has reached 1 confirmation by the cluster
+ *   'confirmed': Query the most recent block confirmed by a supermajority of the cluster
  *   'finalized': Query the most recent block which has been finalized by the cluster
  * </pre>
+ *
+ * On Alpenglow clusters, including mainnet, both return the same block.
  */
 export type Finality = 'confirmed' | 'finalized';
 
@@ -2762,10 +2764,12 @@ type AnyBlockSubscriptionCallback =
 /**
  * Transaction confirmation status
  * <pre>
- *   'processed': Transaction landed in a block which has reached 1 confirmation by the connected node
- *   'confirmed': Transaction landed in a block which has reached 1 confirmation by the cluster
+ *   'processed': Transaction landed in a block processed by the connected node
+ *   'confirmed': Transaction landed in a block confirmed by a supermajority of the cluster
  *   'finalized': Transaction landed in a block which has been finalized by the cluster
  * </pre>
+ *
+ * On Alpenglow clusters a transaction usually moves straight from 'processed' to 'finalized'.
  */
 export type TransactionConfirmationStatus =
   | 'processed'
@@ -2778,7 +2782,10 @@ export type TransactionConfirmationStatus =
 export type SignatureStatus = {
   /** when the transaction was processed */
   slot: bigint;
-  /** the number of blocks that have been confirmed and voted on in the fork containing `slot` */
+  /**
+   * the number of blocks that have been confirmed and voted on in the fork containing `slot`,
+   * or `null` once finalized. Alpenglow clusters report `0n` until finalized.
+   */
   confirmations: bigint | null;
   /** transaction error, if any */
   err: TransactionError | null;
@@ -5573,6 +5580,8 @@ export class Connection
 
   /**
    * Fetch the amount of cluster stake that has voted on a block.
+   *
+   * `commitment` is always `null` on Alpenglow clusters.
    */
   async getBlockCommitment(
     slot: number | bigint,
@@ -6713,9 +6722,22 @@ export class Connection
     );
   }
 
+  /** @deprecated Instead, pass `'all'` */
+  onLogs(
+    filter: 'allWithVotes',
+    callback: LogsCallback,
+    commitment?: Commitment,
+  ): ClientSubscriptionId;
+
   /**
    * Registers a callback to be invoked whenever logs are emitted.
    */
+  onLogs(
+    filter: LogsFilter,
+    callback: LogsCallback,
+    commitment?: Commitment,
+  ): ClientSubscriptionId;
+
   onLogs(
     filter: LogsFilter,
     callback: LogsCallback,
@@ -7044,8 +7066,7 @@ export class Connection
   /**
    * Register a callback to be invoked when a new vote is observed in gossip.
    *
-   * This subscription is unstable and requires the validator to be started with
-   * `--rpc-pubsub-enable-vote-subscription`.
+   * @deprecated RPC nodes don't send vote notifications.
    *
    * @param callback Function to invoke whenever a vote is observed
    * @return subscription id
@@ -7059,6 +7080,8 @@ export class Connection
 
   /**
    * Deregister a vote notification callback
+   *
+   * @deprecated See {@link Connection.onVote}.
    *
    * @param clientSubscriptionId client subscription id to deregister
    */
