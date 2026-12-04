@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Packs this package together with the workspace `@solana/web3.js` and installs both with npm into a
-# fresh app. This proves two things at once: that the declared peer ranges resolve the way a consumer's
-# `npm install` would, and that they resolve against the web3.js in this tree rather than the copy
-# already published to the registry.
+# fresh app. This proves three things at once: that the declared peer ranges resolve the way a
+# consumer's `npm install` would, that they resolve against the web3.js in this tree rather than the
+# copy already published to the registry, and that the installed web3.js carries its `AGENTS.md` and
+# every skill from the repository's `skills/` directory.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app=$(mktemp -d)
@@ -20,3 +21,9 @@ await import('@solana/kit-plugin-wallet');
 if (![WalletProvider, useWallet, WalletMultiButton, createWalletController].every(v => typeof v === 'function')) process.exit(1);
 console.log('installed and importable');
 "
+web3js_dir=node_modules/@solana/web3.js
+diff -r "$OLDPWD/../../skills" "$web3js_dir/skills"
+for skill in "$web3js_dir"/skills/*/SKILL.md; do
+    grep -qF "${skill#"$web3js_dir"/}" "$web3js_dir/AGENTS.md" || { echo "AGENTS.md does not list ${skill#"$web3js_dir"/}" >&2; exit 1; }
+done
+echo 'agent docs shipped'
