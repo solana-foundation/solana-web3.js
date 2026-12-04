@@ -11,13 +11,15 @@
 <li><a href="" aria-current="page">Finality</a></li></ul>
 <h1>Type Alias Finality</h1></div>
 <div class="tsd-signature"><span class="tsd-kind-type-alias">Finality</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;confirmed&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;finalized&quot;</span></div>
-<div class="tsd-comment tsd-typography"><p>A subset of Commitment levels, which are at least optimistically confirmed</p>
+<div class="tsd-comment tsd-typography"><p>A subset of Commitment levels confirmed by the cluster</p>
 <pre>
-  'confirmed': Query the most recent block which has reached 1 confirmation by the cluster
+  'confirmed': Query the most recent block confirmed by a supermajority of the cluster
   'finalized': Query the most recent block which has been finalized by the cluster
-</pre></div><aside class="tsd-sources">
+</pre>
+<p>On Alpenglow clusters, including mainnet, both return the same block.</p>
+</div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/solana-foundation/solana-web3.js/blob/90a37153c5876aa6a0d94432328c3f860e928a04/packages/web3.js/src/connection.ts#L757">packages/web3.js/src/connection.ts:757</a></li></ul></aside></div>
+<li>Defined in <a href="https://github.com/solana-foundation/solana-web3.js/blob/2a073fb5cdbd03cdb60e830e3cb7698ab664a3ba/packages/web3.js/src/connection.ts#L759">packages/web3.js/src/connection.ts:759</a></li></ul></aside></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

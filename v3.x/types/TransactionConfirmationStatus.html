@@ -13,12 +13,14 @@
 <div class="tsd-signature"><span class="tsd-kind-type-alias">TransactionConfirmationStatus</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;processed&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;confirmed&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;finalized&quot;</span></div>
 <div class="tsd-comment tsd-typography"><p>Transaction confirmation status</p>
 <pre>
-  'processed': Transaction landed in a block which has reached 1 confirmation by the connected node
-  'confirmed': Transaction landed in a block which has reached 1 confirmation by the cluster
+  'processed': Transaction landed in a block processed by the connected node
+  'confirmed': Transaction landed in a block confirmed by a supermajority of the cluster
   'finalized': Transaction landed in a block which has been finalized by the cluster
-</pre></div><aside class="tsd-sources">
+</pre>
+<p>On Alpenglow clusters a transaction usually moves straight from 'processed' to 'finalized'.</p>
+</div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/solana-foundation/solana-web3.js/blob/90a37153c5876aa6a0d94432328c3f860e928a04/packages/web3.js/src/connection.ts#L2770">packages/web3.js/src/connection.ts:2770</a></li></ul></aside></div>
+<li>Defined in <a href="https://github.com/solana-foundation/solana-web3.js/blob/2a073fb5cdbd03cdb60e830e3cb7698ab664a3ba/packages/web3.js/src/connection.ts#L2774">packages/web3.js/src/connection.ts:2774</a></li></ul></aside></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
