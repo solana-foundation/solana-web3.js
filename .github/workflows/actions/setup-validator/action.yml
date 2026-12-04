@@ -12,6 +12,8 @@ runs:
     - name: Get Test Validator Latest Release
       id: get-test-validator-version
       shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
       run: echo "version=$(./packages/web3.js/scripts/get-latest-validator-release-version.sh)" >> $GITHUB_OUTPUT
 
     - name: Cache Test Validator
@@ -24,6 +26,8 @@ runs:
     - name: Install Test Validator
       if: steps.cache-test-validator.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
       run: ./packages/web3.js/scripts/setup-test-validator.sh
 
     - name: Start Test Validator
