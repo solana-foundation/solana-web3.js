@@ -4,7 +4,13 @@
     version=$(node -e '
       (async () => {
         const stableTag = /^v\d+\.\d+\.\d+$/;
-        const response = await fetch("https://api.github.com/repos/anza-xyz/agave/releases?per_page=100");
+        const headers = process.env.GITHUB_TOKEN
+          ? {Authorization: `Bearer ${process.env.GITHUB_TOKEN}`}
+          : {};
+        const response = await fetch(
+          "https://api.github.com/repos/anza-xyz/agave/releases?per_page=100",
+          {headers},
+        );
         if (!response.ok) {
           throw new Error(`GitHub releases request failed with status ${response.status}`);
         }
