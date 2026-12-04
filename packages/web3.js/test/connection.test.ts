@@ -3090,12 +3090,9 @@ describe('Connection', function () {
         beforeEach(async () => {
           const keypair = await Keypair.generate();
           const [_, blockhash] = await Promise.all([
-            connection.confirmTransaction(
-              await connection.requestAirdrop(
-                keypair.publicKey,
-                LAMPORTS_PER_SOL,
-              ),
-            ),
+            connection
+              .requestAirdrop(keypair.publicKey, LAMPORTS_PER_SOL)
+              .then(sig => connection.confirmTransaction(sig)),
             helpers.latestBlockhash({connection}),
           ]);
           latestBlockhash = blockhash;
@@ -3168,12 +3165,9 @@ describe('Connection', function () {
           nonceKeypair = await Keypair.generate();
           const [_, blockhash, minimumNonceAccountRentLamports] =
             await Promise.all([
-              connection.confirmTransaction(
-                await connection.requestAirdrop(
-                  keypair.publicKey,
-                  LAMPORTS_PER_SOL,
-                ),
-              ),
+              connection
+                .requestAirdrop(keypair.publicKey, LAMPORTS_PER_SOL)
+                .then(sig => connection.confirmTransaction(sig)),
               helpers.latestBlockhash({connection}),
               connection.getMinimumBalanceForRentExemption(
                 NONCE_ACCOUNT_LENGTH,
