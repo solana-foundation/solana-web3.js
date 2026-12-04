@@ -84,11 +84,13 @@ function isPromise<T>(obj: PromiseLike<T> | T): obj is PromiseLike<T> {
 
 /**
  * Registers a one-shot mock for a JSON-RPC request. `params` must equal the
- * request's params exactly; omit it to match any params.
+ * request's params exactly; omit it to match any params. The test fails at
+ * teardown if the mock is never requested, unless it is `optional`.
  */
 export const mockRpcResponse = async ({
   method,
   params,
+  optional,
   value,
   error,
   slot,
@@ -98,6 +100,7 @@ export const mockRpcResponse = async ({
 }: {
   method: string;
   params?: Array<any>;
+  optional?: boolean;
   value?: Promise<any> | any;
   error?: any;
   slot?: number | bigint;
@@ -116,6 +119,7 @@ export const mockRpcResponse = async ({
         : {params: JSON.parse(stringifyJsonWithBigInts(params))}),
     },
     headers: withHeaders,
+    optional,
     respond: async () => {
       try {
         const unwrappedValue = isPromise(value) ? await value : value;
