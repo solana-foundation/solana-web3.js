@@ -7,13 +7,14 @@ This repository is a pnpm workspace containing `@solana/web3.js` and the tooling
 
 ## Packages
 
-| Package                                                                       | Path                              | Description                                                         |
-| ----------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------- |
-| [`@solana/web3.js`](packages/web3.js/README.md)                               | `packages/web3.js`                | Solana JavaScript API                                               |
-| [`@solana/wallet-adapter`](packages/wallet-adapter/README.md)                 | `packages/wallet-adapter`         | Solana Wallet Adapter                                               |
-| [`@solana/test-wallet`](packages/test-wallet/README.md)                       | `packages/test-wallet`            | Mock Wallet Standard wallet for browser testing (private)           |
-| [`@solana/web3.js-helpers`](packages/web3.js-helpers/README.md)               | `packages/web3.js-helpers`        | Helper functions for @solana/web3.js (private)                      |
-| [`@solana/web3.js-transaction-v2`](packages/web3.js-transaction-v2/README.md) | `packages/web3.js-transaction-v2` | Experimental SIMD-0759 v2 transactions with typed signers (private) |
+| Package                                                                             | Path                                 | Description                                                         |
+| ----------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------- |
+| [`@solana/web3.js`](packages/web3.js/README.md)                                     | `packages/web3.js`                   | Solana JavaScript API                                               |
+| [`@solana/wallet-adapter`](packages/wallet-adapter/README.md)                       | `packages/wallet-adapter`            | Solana Wallet Adapter                                               |
+| [`@solana/test-wallet`](packages/test-wallet/README.md)                             | `packages/test-wallet`               | Mock Wallet Standard wallet for browser testing (private)           |
+| [`@solana/web3.js-helpers`](packages/web3.js-helpers/README.md)                     | `packages/web3.js-helpers`           | Helper functions for @solana/web3.js (private)                      |
+| [`@solana/web3.js-signature-schemes`](packages/web3.js-signature-schemes/README.md) | `packages/web3.js-signature-schemes` | Experimental post-quantum signature schemes (private)               |
+| [`@solana/web3.js-transaction-v2`](packages/web3.js-transaction-v2/README.md)       | `packages/web3.js-transaction-v2`    | Experimental SIMD-0759 v2 transactions with typed signers (private) |
 
 ## Development
 
