@@ -1,6 +1,6 @@
 # `@solana/spl-token` → `@solana-program/token` (token surface)
 
-Reference companion to the v1→v3 migration skill, loaded when the migration touches token-program usage. For human-facing background, see [`docs/web3js-spl-token-migration.md`](../../../docs/web3js-spl-token-migration.md).
+Reference companion to the v1→v3 migration skill, loaded when the migration touches token-program usage. For human-facing background, see [`docs/web3js-spl-token-migration.md`](https://github.com/solana-foundation/solana-web3.js/blob/main/docs/web3js-spl-token-migration.md).
 
 ## When this applies
 - The v1→v3 migration also touches `@solana/spl-token`: token instructions, ATAs, mint/account fetches, or token-account decoding.

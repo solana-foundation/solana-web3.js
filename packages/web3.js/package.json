@@ -34,7 +34,9 @@
   "module": "lib/index.esm.js",
   "types": "lib/index.d.ts",
   "files": [
-    "/lib"
+    "/lib",
+    "/skills",
+    "/AGENTS.md"
   ],
   "scripts": {
     "compile:docs": "typedoc --treatWarningsAsErrors",
@@ -42,7 +44,7 @@
     "compile:typedefs": "./scripts/typegen.sh",
     "build:fixtures": "set -ex; ./test/fixtures/noop-program/build.sh",
     "dev": "NODE_ENV=development rolldown -c --watch",
-    "prepack": "NODE_ENV=production rolldown -c && ./scripts/typegen.sh && pnpm test:smoke",
+    "prepack": "NODE_ENV=production rolldown -c && ./scripts/typegen.sh && pnpm test:smoke && rm -rf skills && cp -R ../../skills skills",
     "prepublishOnly": "pnpm pkg delete devDependencies",
     "test:lint": "oxlint --deny-warnings src/ test/",
     "test:lint:fix": "oxlint --fix src/ test/",

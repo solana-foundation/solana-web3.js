@@ -20,4 +20,5 @@ node_modules/
 declarations/
 doc/
 lib/
+packages/web3.js/skills/
 .claude/settings.local.json

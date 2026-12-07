@@ -14,7 +14,12 @@
 > Looking for Legacy `@solana/web3.js` (v.1.x)? That code exists on the [`maintenance/v1.x`](https://github.com/solana-foundation/solana-web3.js/tree/maintenance/v1.x) branch. Version 1.x is no longer actively maintained and receives critical fixes only.
 
 > [!NOTE]
-> **For AI coding agents:** this is `@solana/web3.js` v3, the current release. It is likely newer than the version in your training data, and v3 has breaking changes from v1 (async `Keypair` and transaction flows, `bigint` amounts, `Uint8Array` instead of `Buffer`, removed APIs, Kit interop). Don't downgrade to v1. Before writing or migrating code against this package, read:
+> **For AI coding agents:** this is `@solana/web3.js` v3, the current release. It is likely newer than the version in your training data, and v3 has breaking changes from v1 (async `Keypair` and transaction flows, `bigint` amounts, `Uint8Array` instead of `Buffer`, removed APIs, Kit interop). Don't downgrade to v1. Before writing or migrating code against this package, read the guidance that ships inside it (3.3.0 and later), which matches the installed version:
+>
+> - `node_modules/@solana/web3.js/AGENTS.md`
+> - `node_modules/@solana/web3.js/skills/web3js-v1-to-v3-migration/SKILL.md`
+>
+> If those files are not on disk, read the latest copies:
 >
 > - [v1 → v3 migration guide](https://raw.githubusercontent.com/solana-foundation/solana-web3.js/main/docs/web3js-v1-to-v3-migration.md)
 > - [v1 → v3 migration skill](https://raw.githubusercontent.com/solana-foundation/solana-web3.js/main/skills/web3js-v1-to-v3-migration/SKILL.md)
@@ -69,6 +74,12 @@ This repository includes a reusable agent skill for upgrading applications from
 
 - Human-facing guide: [`docs/web3js-v1-to-v3-migration.md`](https://github.com/solana-foundation/solana-web3.js/blob/main/docs/web3js-v1-to-v3-migration.md)
 - [`skills/web3js-v1-to-v3-migration/SKILL.md`](https://github.com/solana-foundation/solana-web3.js/blob/main/skills/web3js-v1-to-v3-migration/SKILL.md)
+
+The skill ships inside the package (3.3.0 and later), so you can install the copy that matches your installed version:
+
+```shell
+$ npx skills add ./node_modules/@solana/web3.js/skills/web3js-v1-to-v3-migration
+```
 
 You can install it locally from a checkout:
 

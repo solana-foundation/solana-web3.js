@@ -30,7 +30,7 @@ deps-refresh:
 [group('setup')]
 [confirm('Delete lib/, docs/ and all node_modules?')]
 clean:
-    rm -rf packages/*/lib packages/*/dist packages/*/doc packages/*/*.tsbuildinfo
+    rm -rf packages/*/lib packages/*/dist packages/*/doc packages/*/*.tsbuildinfo packages/web3.js/skills
     find . -name node_modules -type d -prune -exec rm -rf {} +
 
 # ******************************************************************************
