@@ -10376,16 +10376,6 @@ describe('Connection', function () {
     });
 
     describe('given an open websocket connection', () => {
-      // Subscriptions share one socket, so a slot notification means every
-      // subscription opened before it is active.
-      const waitForSlotNotification = () =>
-        new Promise<void>(resolve => {
-          const id = connection.onSlotChange(() => {
-            void connection.removeSlotChangeListener(id);
-            resolve();
-          });
-        });
-
       it('account change notification', {timeout: 20 * 1000}, async () => {
         const owner = await Keypair.generate();
 
@@ -10400,7 +10390,7 @@ describe('Connection', function () {
               );
             },
           );
-          await waitForSlotNotification();
+          await connection.awaitSubscriptionReady(subscriptionId!);
           await connection.requestAirdrop(owner.publicKey, LAMPORTS_PER_SOL);
           const accountInfo = await accountInfoPromise;
           expect(accountInfo.lamports).to.eq(BigInt(LAMPORTS_PER_SOL));
@@ -10555,7 +10545,7 @@ describe('Connection', function () {
             );
           });
 
-          await waitForSlotNotification();
+          await connection.awaitSubscriptionReady(subscriptionId!);
           // Execute a transaction so that we can pickup its logs.
           await connection.requestAirdrop(owner.publicKey, LAMPORTS_PER_SOL);
 

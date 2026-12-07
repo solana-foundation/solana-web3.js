@@ -141,8 +141,10 @@ test-live-surfpool:
     node packages/web3.js/scripts/start-surfpool.mjs &
     surfpool_pid=$!
     trap 'kill $surfpool_pid 2>/dev/null || true' EXIT
-    until [[ "$(curl -sf -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getVersion"}' http://127.0.0.1:8899 || true)" == *surfnet-version* ]]; do
+    deadline=$((SECONDS + 120))
+    until [[ "$(curl -sf --max-time 2 -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getVersion"}' http://127.0.0.1:8899 || true)" == *surfnet-version* ]]; do
         kill -0 $surfpool_pid 2>/dev/null || { echo "Surfpool exited before serving :8899 (is another validator running?)" >&2; exit 1; }
+        [ "$SECONDS" -lt "$deadline" ] || { echo "Timed out waiting for Surfpool" >&2; exit 1; }
         sleep 0.5
     done
     pnpm --filter {{pkg}} run test:live:surfpool
