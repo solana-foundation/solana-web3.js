@@ -133,6 +133,20 @@ test-live-local: validator-install
     set -euo pipefail
     just _with-validator pnpm run test:live
 
+# Run integration tests against an embedded Surfpool on :8899, starting and stopping it automatically
+[group('test')]
+test-live-surfpool:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    node packages/web3.js/scripts/start-surfpool.mjs &
+    surfpool_pid=$!
+    trap 'kill $surfpool_pid 2>/dev/null || true' EXIT
+    until [[ "$(curl -sf -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getVersion"}' http://127.0.0.1:8899 || true)" == *surfnet-version* ]]; do
+        kill -0 $surfpool_pid 2>/dev/null || { echo "Surfpool exited before serving :8899 (is another validator running?)" >&2; exit 1; }
+        sleep 0.5
+    done
+    pnpm --filter {{pkg}} run test:live:surfpool
+
 # Run the node examples against an already-running validator on :8899 (requires build-js first)
 [group('test')]
 examples-live:
@@ -185,6 +199,11 @@ validator-install:
 [group('validator')]
 validator: validator-install
     ./packages/web3.js/scripts/start-shared-test-validator.sh
+
+# Start an embedded Surfpool on :8899 in the foreground, a drop-in for the test validator
+[group('validator')]
+surfpool:
+    node packages/web3.js/scripts/start-surfpool.mjs
 
 # ******************************************************************************
 # Release

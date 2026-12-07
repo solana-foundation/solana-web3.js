@@ -25,7 +25,7 @@ import {
 import {RUST_STRING_CODEC} from '../../src/codecs';
 import {sleep} from '../../src/utils/sleep';
 import {helpers} from '../mocks/rpc-http';
-import {isLive, url} from '../url';
+import {isLive, isSurfpool, url} from '../url';
 
 const U32_CODEC = getU32Codec();
 const PUBLIC_KEY_BYTES_CODEC = transformCodec(
@@ -719,347 +719,371 @@ describe('StakeProgram', function () {
   });
 
   if (isLive) {
-    it('live staking actions', {timeout: 30 * 1000}, async () => {
-      const connection = new Connection(url, 'confirmed');
-      const [
-        SYSTEM_ACCOUNT_MIN_BALANCE,
-        STAKE_ACCOUNT_MIN_BALANCE,
-        {value: minimumStakeDelegation},
-      ] = await Promise.all([
-        connection.getMinimumBalanceForRentExemption(0),
-        connection.getMinimumBalanceForRentExemption(StakeProgram.space),
-        connection.getStakeMinimumDelegation(),
-      ]);
-      const MIN_STAKE_DELEGATION = Number(minimumStakeDelegation);
-      const minimumStakeDelegationBigInt = BigInt(MIN_STAKE_DELEGATION);
+    it.skipIf(isSurfpool)(
+      'live staking actions',
+      {timeout: 30 * 1000},
+      async () => {
+        const connection = new Connection(url, 'confirmed');
+        const [
+          SYSTEM_ACCOUNT_MIN_BALANCE,
+          STAKE_ACCOUNT_MIN_BALANCE,
+          {value: minimumStakeDelegation},
+        ] = await Promise.all([
+          connection.getMinimumBalanceForRentExemption(0),
+          connection.getMinimumBalanceForRentExemption(StakeProgram.space),
+          connection.getStakeMinimumDelegation(),
+        ]);
+        const MIN_STAKE_DELEGATION = Number(minimumStakeDelegation);
+        const minimumStakeDelegationBigInt = BigInt(MIN_STAKE_DELEGATION);
 
-      const voteAccounts = await connection.getVoteAccounts();
-      const voteAccount = voteAccounts.current.concat(
-        voteAccounts.delinquent,
-      )[0];
-      const votePubkey = new PublicKey(voteAccount.votePubkey);
+        const voteAccounts = await connection.getVoteAccounts();
+        const voteAccount = voteAccounts.current.concat(
+          voteAccounts.delinquent,
+        )[0];
+        const votePubkey = new PublicKey(voteAccount.votePubkey);
 
-      const payer = await Keypair.generate();
-      await helpers.airdrop({
-        connection,
-        address: payer.publicKey,
-        amount: 10 * LAMPORTS_PER_SOL,
-      });
+        const payer = await Keypair.generate();
+        await helpers.airdrop({
+          connection,
+          address: payer.publicKey,
+          amount: 10 * LAMPORTS_PER_SOL,
+        });
 
-      const authorized = await Keypair.generate();
-      await helpers.airdrop({
-        connection,
-        address: authorized.publicKey,
-        amount: 2 * LAMPORTS_PER_SOL,
-      });
+        const authorized = await Keypair.generate();
+        await helpers.airdrop({
+          connection,
+          address: authorized.publicKey,
+          amount: 2 * LAMPORTS_PER_SOL,
+        });
 
-      const recipient = await Keypair.generate();
-      await helpers.airdrop({
-        connection,
-        address: recipient.publicKey,
-        amount: SYSTEM_ACCOUNT_MIN_BALANCE,
-      });
+        const recipient = await Keypair.generate();
+        await helpers.airdrop({
+          connection,
+          address: recipient.publicKey,
+          amount: SYSTEM_ACCOUNT_MIN_BALANCE,
+        });
 
-      {
-        // Create Stake account without seed
-        const newStakeAccount = await Keypair.generate();
-        const createAndInitialize = StakeProgram.createAccount({
+        {
+          // Create Stake account without seed
+          const newStakeAccount = await Keypair.generate();
+          const createAndInitialize = StakeProgram.createAccount({
+            fromPubkey: payer.publicKey,
+            stakePubkey: newStakeAccount.publicKey,
+            authorized: new Authorized(
+              authorized.publicKey,
+              authorized.publicKey,
+            ),
+            lamports: Number(
+              STAKE_ACCOUNT_MIN_BALANCE + minimumStakeDelegationBigInt,
+            ),
+          });
+
+          await sendAndConfirmTransaction(
+            connection,
+            createAndInitialize,
+            [payer, newStakeAccount],
+            {preflightCommitment: 'confirmed'},
+          );
+          expect(await connection.getBalance(newStakeAccount.publicKey)).to.eq(
+            STAKE_ACCOUNT_MIN_BALANCE + minimumStakeDelegationBigInt,
+          );
+
+          const delegation = StakeProgram.delegate({
+            stakePubkey: newStakeAccount.publicKey,
+            authorizedPubkey: authorized.publicKey,
+            votePubkey,
+          });
+          await sendAndConfirmTransaction(
+            connection,
+            delegation,
+            [authorized],
+            {
+              commitment: 'confirmed',
+            },
+          );
+        }
+
+        // Create Stake account with seed
+        const seed = 'test string';
+        const newAccountPubkey = await PublicKey.createWithSeed(
+          payer.publicKey,
+          seed,
+          StakeProgram.programId,
+        );
+
+        const WITHDRAW_AMOUNT = 1;
+        const INITIAL_STAKE_DELEGATION = 5 * LAMPORTS_PER_SOL;
+        const withdrawAmountBigInt = BigInt(WITHDRAW_AMOUNT);
+        const createAndInitializeWithSeed = StakeProgram.createAccountWithSeed({
           fromPubkey: payer.publicKey,
-          stakePubkey: newStakeAccount.publicKey,
+          stakePubkey: newAccountPubkey,
+          basePubkey: payer.publicKey,
+          seed,
           authorized: new Authorized(
             authorized.publicKey,
             authorized.publicKey,
           ),
+          lockup: new Lockup(0, 0, new PublicKey(0)),
           lamports: Number(
-            STAKE_ACCOUNT_MIN_BALANCE + minimumStakeDelegationBigInt,
+            STAKE_ACCOUNT_MIN_BALANCE + BigInt(INITIAL_STAKE_DELEGATION),
           ),
         });
 
         await sendAndConfirmTransaction(
           connection,
-          createAndInitialize,
-          [payer, newStakeAccount],
+          createAndInitializeWithSeed,
+          [payer],
           {preflightCommitment: 'confirmed'},
         );
-        expect(await connection.getBalance(newStakeAccount.publicKey)).to.eq(
-          STAKE_ACCOUNT_MIN_BALANCE + minimumStakeDelegationBigInt,
+        const originalStakeBalance =
+          await connection.getBalance(newAccountPubkey);
+        expect(originalStakeBalance).to.eq(
+          STAKE_ACCOUNT_MIN_BALANCE + BigInt(INITIAL_STAKE_DELEGATION),
         );
 
         const delegation = StakeProgram.delegate({
-          stakePubkey: newStakeAccount.publicKey,
+          stakePubkey: newAccountPubkey,
           authorizedPubkey: authorized.publicKey,
           votePubkey,
         });
         await sendAndConfirmTransaction(connection, delegation, [authorized], {
-          commitment: 'confirmed',
-        });
-      }
-
-      // Create Stake account with seed
-      const seed = 'test string';
-      const newAccountPubkey = await PublicKey.createWithSeed(
-        payer.publicKey,
-        seed,
-        StakeProgram.programId,
-      );
-
-      const WITHDRAW_AMOUNT = 1;
-      const INITIAL_STAKE_DELEGATION = 5 * LAMPORTS_PER_SOL;
-      const withdrawAmountBigInt = BigInt(WITHDRAW_AMOUNT);
-      const createAndInitializeWithSeed = StakeProgram.createAccountWithSeed({
-        fromPubkey: payer.publicKey,
-        stakePubkey: newAccountPubkey,
-        basePubkey: payer.publicKey,
-        seed,
-        authorized: new Authorized(authorized.publicKey, authorized.publicKey),
-        lockup: new Lockup(0, 0, new PublicKey(0)),
-        lamports: Number(
-          STAKE_ACCOUNT_MIN_BALANCE + BigInt(INITIAL_STAKE_DELEGATION),
-        ),
-      });
-
-      await sendAndConfirmTransaction(
-        connection,
-        createAndInitializeWithSeed,
-        [payer],
-        {preflightCommitment: 'confirmed'},
-      );
-      const originalStakeBalance =
-        await connection.getBalance(newAccountPubkey);
-      expect(originalStakeBalance).to.eq(
-        STAKE_ACCOUNT_MIN_BALANCE + BigInt(INITIAL_STAKE_DELEGATION),
-      );
-
-      const delegation = StakeProgram.delegate({
-        stakePubkey: newAccountPubkey,
-        authorizedPubkey: authorized.publicKey,
-        votePubkey,
-      });
-      await sendAndConfirmTransaction(connection, delegation, [authorized], {
-        preflightCommitment: 'confirmed',
-      });
-
-      // Test that withdraw fails before deactivation
-      let withdraw = StakeProgram.withdraw({
-        stakePubkey: newAccountPubkey,
-        authorizedPubkey: authorized.publicKey,
-        toPubkey: recipient.publicKey,
-        lamports: WITHDRAW_AMOUNT,
-      });
-      await expect(
-        sendAndConfirmTransaction(connection, withdraw, [authorized], {
           preflightCommitment: 'confirmed',
-        }),
-      ).rejects.toThrow();
+        });
 
-      // Deactivate stake
-      const deactivate = StakeProgram.deactivate({
-        stakePubkey: newAccountPubkey,
-        authorizedPubkey: authorized.publicKey,
-      });
-      await sendAndConfirmTransaction(connection, deactivate, [authorized], {
-        preflightCommitment: 'confirmed',
-      });
-
-      // Test that withdraw succeeds after deactivation
-      // Deactivation can take time, so retry withdrawal until it lands.
-
-      while (true) {
-        withdraw = StakeProgram.withdraw({
+        // Test that withdraw fails before deactivation
+        let withdraw = StakeProgram.withdraw({
           stakePubkey: newAccountPubkey,
           authorizedPubkey: authorized.publicKey,
           toPubkey: recipient.publicKey,
           lamports: WITHDRAW_AMOUNT,
         });
-
-        try {
-          await sendAndConfirmTransaction(connection, withdraw, [authorized], {
+        await expect(
+          sendAndConfirmTransaction(connection, withdraw, [authorized], {
             preflightCommitment: 'confirmed',
+          }),
+        ).rejects.toThrow();
+
+        // Deactivate stake
+        const deactivate = StakeProgram.deactivate({
+          stakePubkey: newAccountPubkey,
+          authorizedPubkey: authorized.publicKey,
+        });
+        await sendAndConfirmTransaction(connection, deactivate, [authorized], {
+          preflightCommitment: 'confirmed',
+        });
+
+        // Test that withdraw succeeds after deactivation
+        // Deactivation can take time, so retry withdrawal until it lands.
+
+        while (true) {
+          withdraw = StakeProgram.withdraw({
+            stakePubkey: newAccountPubkey,
+            authorizedPubkey: authorized.publicKey,
+            toPubkey: recipient.publicKey,
+            lamports: WITHDRAW_AMOUNT,
           });
-          break;
-        } catch {
-          await sleep(400);
+
+          try {
+            await sendAndConfirmTransaction(
+              connection,
+              withdraw,
+              [authorized],
+              {
+                preflightCommitment: 'confirmed',
+              },
+            );
+            break;
+          } catch {
+            await sleep(400);
+          }
         }
-      }
 
-      const recipientBalance = await connection.getBalance(recipient.publicKey);
-      expect(recipientBalance).to.eq(
-        SYSTEM_ACCOUNT_MIN_BALANCE + withdrawAmountBigInt,
-      );
+        const recipientBalance = await connection.getBalance(
+          recipient.publicKey,
+        );
+        expect(recipientBalance).to.eq(
+          SYSTEM_ACCOUNT_MIN_BALANCE + withdrawAmountBigInt,
+        );
 
-      // Split stake
-      const newStake = await Keypair.generate();
-      let split = StakeProgram.split(
-        {
-          stakePubkey: newAccountPubkey,
-          authorizedPubkey: authorized.publicKey,
-          splitStakePubkey: newStake.publicKey,
-          lamports: MIN_STAKE_DELEGATION,
-        },
-        Number(STAKE_ACCOUNT_MIN_BALANCE),
-      );
-      await sendAndConfirmTransaction(
-        connection,
-        split,
-        [authorized, newStake],
-        {
-          preflightCommitment: 'confirmed',
-        },
-      );
-      const balance = await connection.getBalance(newStake.publicKey);
-      expect(balance).to.eq(
-        STAKE_ACCOUNT_MIN_BALANCE + minimumStakeDelegationBigInt,
-      );
-
-      // Split stake with seed
-      const seed2 = 'test string 2';
-      const newStake2 = await PublicKey.createWithSeed(
-        payer.publicKey,
-        seed2,
-        StakeProgram.programId,
-      );
-      const splitWithSeed = StakeProgram.splitWithSeed(
-        {
-          stakePubkey: newAccountPubkey,
-          authorizedPubkey: authorized.publicKey,
-          lamports: MIN_STAKE_DELEGATION,
-          splitStakePubkey: newStake2,
-          basePubkey: payer.publicKey,
-          seed: seed2,
-        },
-        Number(STAKE_ACCOUNT_MIN_BALANCE),
-      );
-      await sendAndConfirmTransaction(
-        connection,
-        splitWithSeed,
-        [payer, authorized],
-        {
-          preflightCommitment: 'confirmed',
-        },
-      );
-      expect(await connection.getBalance(newStake2)).to.eq(
-        STAKE_ACCOUNT_MIN_BALANCE + minimumStakeDelegationBigInt,
-      );
-
-      // Merge stake
-      const preMergeBalance = await connection.getBalance(newAccountPubkey);
-      const merge = StakeProgram.merge({
-        stakePubkey: newAccountPubkey,
-        sourceStakePubKey: newStake.publicKey,
-        authorizedPubkey: authorized.publicKey,
-      });
-      await sendAndConfirmTransaction(connection, merge, [authorized], {
-        preflightCommitment: 'confirmed',
-      });
-      const postMergeBalance = await connection.getBalance(newAccountPubkey);
-      expect(postMergeBalance - preMergeBalance).to.eq(
-        STAKE_ACCOUNT_MIN_BALANCE + minimumStakeDelegationBigInt,
-      );
-
-      // Resplit
-      split = StakeProgram.split(
-        {
-          stakePubkey: newAccountPubkey,
-          authorizedPubkey: authorized.publicKey,
-          splitStakePubkey: newStake.publicKey,
-          // use a different amount than the first split so that this
-          // transaction is different and won't require a fresh blockhash
-          lamports: MIN_STAKE_DELEGATION,
-        },
-        Number(STAKE_ACCOUNT_MIN_BALANCE),
-      );
-      await sendAndConfirmTransaction(
-        connection,
-        split,
-        [authorized, newStake],
-        {
-          preflightCommitment: 'confirmed',
-        },
-      );
-
-      // Authorize to new account
-      const newAuthorized = await Keypair.generate();
-      await connection.requestAirdrop(
-        newAuthorized.publicKey,
-        LAMPORTS_PER_SOL,
-      );
-
-      let authorize = StakeProgram.authorize({
-        stakePubkey: newAccountPubkey,
-        authorizedPubkey: authorized.publicKey,
-        newAuthorizedPubkey: newAuthorized.publicKey,
-        stakeAuthorizationType: StakeAuthorizationLayout.Withdrawer,
-      });
-      await sendAndConfirmTransaction(connection, authorize, [authorized], {
-        preflightCommitment: 'confirmed',
-      });
-      authorize = StakeProgram.authorize({
-        stakePubkey: newAccountPubkey,
-        authorizedPubkey: authorized.publicKey,
-        newAuthorizedPubkey: newAuthorized.publicKey,
-        stakeAuthorizationType: StakeAuthorizationLayout.Staker,
-      });
-      await sendAndConfirmTransaction(connection, authorize, [authorized], {
-        preflightCommitment: 'confirmed',
-      });
-
-      // Test old authorized can't delegate
-      const delegateNotAuthorized = StakeProgram.delegate({
-        stakePubkey: newAccountPubkey,
-        authorizedPubkey: authorized.publicKey,
-        votePubkey,
-      });
-      await expect(
-        sendAndConfirmTransaction(
+        // Split stake
+        const newStake = await Keypair.generate();
+        let split = StakeProgram.split(
+          {
+            stakePubkey: newAccountPubkey,
+            authorizedPubkey: authorized.publicKey,
+            splitStakePubkey: newStake.publicKey,
+            lamports: MIN_STAKE_DELEGATION,
+          },
+          Number(STAKE_ACCOUNT_MIN_BALANCE),
+        );
+        await sendAndConfirmTransaction(
           connection,
-          delegateNotAuthorized,
-          [authorized],
+          split,
+          [authorized, newStake],
           {
             preflightCommitment: 'confirmed',
           },
-        ),
-      ).rejects.toThrow();
+        );
+        const balance = await connection.getBalance(newStake.publicKey);
+        expect(balance).to.eq(
+          STAKE_ACCOUNT_MIN_BALANCE + minimumStakeDelegationBigInt,
+        );
 
-      // Test accounts with different authorities can't be merged
-      const mergeNotAuthorized = StakeProgram.merge({
-        stakePubkey: newStake.publicKey,
-        sourceStakePubKey: newAccountPubkey,
-        authorizedPubkey: authorized.publicKey,
-      });
-      await expect(
-        sendAndConfirmTransaction(
+        // Split stake with seed
+        const seed2 = 'test string 2';
+        const newStake2 = await PublicKey.createWithSeed(
+          payer.publicKey,
+          seed2,
+          StakeProgram.programId,
+        );
+        const splitWithSeed = StakeProgram.splitWithSeed(
+          {
+            stakePubkey: newAccountPubkey,
+            authorizedPubkey: authorized.publicKey,
+            lamports: MIN_STAKE_DELEGATION,
+            splitStakePubkey: newStake2,
+            basePubkey: payer.publicKey,
+            seed: seed2,
+          },
+          Number(STAKE_ACCOUNT_MIN_BALANCE),
+        );
+        await sendAndConfirmTransaction(
           connection,
-          mergeNotAuthorized,
-          [authorized],
+          splitWithSeed,
+          [payer, authorized],
           {
             preflightCommitment: 'confirmed',
           },
-        ),
-      ).rejects.toThrow();
+        );
+        expect(await connection.getBalance(newStake2)).to.eq(
+          STAKE_ACCOUNT_MIN_BALANCE + minimumStakeDelegationBigInt,
+        );
 
-      // Authorize a derived address
-      authorize = StakeProgram.authorize({
-        stakePubkey: newAccountPubkey,
-        authorizedPubkey: newAuthorized.publicKey,
-        newAuthorizedPubkey: newAccountPubkey,
-        stakeAuthorizationType: StakeAuthorizationLayout.Withdrawer,
-      });
-      await sendAndConfirmTransaction(connection, authorize, [newAuthorized], {
-        preflightCommitment: 'confirmed',
-      });
+        // Merge stake
+        const preMergeBalance = await connection.getBalance(newAccountPubkey);
+        const merge = StakeProgram.merge({
+          stakePubkey: newAccountPubkey,
+          sourceStakePubKey: newStake.publicKey,
+          authorizedPubkey: authorized.publicKey,
+        });
+        await sendAndConfirmTransaction(connection, merge, [authorized], {
+          preflightCommitment: 'confirmed',
+        });
+        const postMergeBalance = await connection.getBalance(newAccountPubkey);
+        expect(postMergeBalance - preMergeBalance).to.eq(
+          STAKE_ACCOUNT_MIN_BALANCE + minimumStakeDelegationBigInt,
+        );
 
-      // Restore the previous authority using a derived address
-      authorize = StakeProgram.authorizeWithSeed({
-        stakePubkey: newAccountPubkey,
-        authorityBase: payer.publicKey,
-        authoritySeed: seed,
-        authorityOwner: StakeProgram.programId,
-        newAuthorizedPubkey: newAuthorized.publicKey,
-        stakeAuthorizationType: StakeAuthorizationLayout.Withdrawer,
-      });
-      await sendAndConfirmTransaction(connection, authorize, [payer], {
-        preflightCommitment: 'confirmed',
-      });
-    });
+        // Resplit
+        split = StakeProgram.split(
+          {
+            stakePubkey: newAccountPubkey,
+            authorizedPubkey: authorized.publicKey,
+            splitStakePubkey: newStake.publicKey,
+            // use a different amount than the first split so that this
+            // transaction is different and won't require a fresh blockhash
+            lamports: MIN_STAKE_DELEGATION,
+          },
+          Number(STAKE_ACCOUNT_MIN_BALANCE),
+        );
+        await sendAndConfirmTransaction(
+          connection,
+          split,
+          [authorized, newStake],
+          {
+            preflightCommitment: 'confirmed',
+          },
+        );
+
+        // Authorize to new account
+        const newAuthorized = await Keypair.generate();
+        await connection.requestAirdrop(
+          newAuthorized.publicKey,
+          LAMPORTS_PER_SOL,
+        );
+
+        let authorize = StakeProgram.authorize({
+          stakePubkey: newAccountPubkey,
+          authorizedPubkey: authorized.publicKey,
+          newAuthorizedPubkey: newAuthorized.publicKey,
+          stakeAuthorizationType: StakeAuthorizationLayout.Withdrawer,
+        });
+        await sendAndConfirmTransaction(connection, authorize, [authorized], {
+          preflightCommitment: 'confirmed',
+        });
+        authorize = StakeProgram.authorize({
+          stakePubkey: newAccountPubkey,
+          authorizedPubkey: authorized.publicKey,
+          newAuthorizedPubkey: newAuthorized.publicKey,
+          stakeAuthorizationType: StakeAuthorizationLayout.Staker,
+        });
+        await sendAndConfirmTransaction(connection, authorize, [authorized], {
+          preflightCommitment: 'confirmed',
+        });
+
+        // Test old authorized can't delegate
+        const delegateNotAuthorized = StakeProgram.delegate({
+          stakePubkey: newAccountPubkey,
+          authorizedPubkey: authorized.publicKey,
+          votePubkey,
+        });
+        await expect(
+          sendAndConfirmTransaction(
+            connection,
+            delegateNotAuthorized,
+            [authorized],
+            {
+              preflightCommitment: 'confirmed',
+            },
+          ),
+        ).rejects.toThrow();
+
+        // Test accounts with different authorities can't be merged
+        const mergeNotAuthorized = StakeProgram.merge({
+          stakePubkey: newStake.publicKey,
+          sourceStakePubKey: newAccountPubkey,
+          authorizedPubkey: authorized.publicKey,
+        });
+        await expect(
+          sendAndConfirmTransaction(
+            connection,
+            mergeNotAuthorized,
+            [authorized],
+            {
+              preflightCommitment: 'confirmed',
+            },
+          ),
+        ).rejects.toThrow();
+
+        // Authorize a derived address
+        authorize = StakeProgram.authorize({
+          stakePubkey: newAccountPubkey,
+          authorizedPubkey: newAuthorized.publicKey,
+          newAuthorizedPubkey: newAccountPubkey,
+          stakeAuthorizationType: StakeAuthorizationLayout.Withdrawer,
+        });
+        await sendAndConfirmTransaction(
+          connection,
+          authorize,
+          [newAuthorized],
+          {
+            preflightCommitment: 'confirmed',
+          },
+        );
+
+        // Restore the previous authority using a derived address
+        authorize = StakeProgram.authorizeWithSeed({
+          stakePubkey: newAccountPubkey,
+          authorityBase: payer.publicKey,
+          authoritySeed: seed,
+          authorityOwner: StakeProgram.programId,
+          newAuthorizedPubkey: newAuthorized.publicKey,
+          stakeAuthorizationType: StakeAuthorizationLayout.Withdrawer,
+        });
+        await sendAndConfirmTransaction(connection, authorize, [payer], {
+          preflightCommitment: 'confirmed',
+        });
+      },
+    );
   }
 });

@@ -89,6 +89,44 @@ jobs:
         if: always() && steps.start-test-validator.outcome == 'success'
         run: kill ${{ steps.start-test-validator.outputs.pid }}
 
+  web3js-surfpool:
+    name: web3.js - Integration Tests (Surfpool)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Dependencies
+        uses: ./.github/workflows/actions/install-dependencies
+
+      - name: Start Surfpool
+        id: start-surfpool
+        run: |
+          node packages/web3.js/scripts/start-surfpool.mjs &
+          echo "pid=$!" >> $GITHUB_OUTPUT
+          for _ in $(seq 60); do
+            curl -sf -X POST -H 'content-type: application/json' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' \
+              http://127.0.0.1:8899 && exit 0
+            kill -0 $! || exit 1
+            sleep 1
+          done
+          exit 1
+
+      - name: Compile JavaScript
+        run: pnpm --filter @solana/web3.js run compile:js
+
+      - name: Run Integration Tests
+        run: pnpm --filter @solana/web3.js run test:live:surfpool
+
+      - name: Run Examples
+        run: pnpm --filter @solana/web3.js-example-basics run test:live
+
+      - name: Stop Surfpool
+        if: always() && steps.start-surfpool.outcome == 'success'
+        run: kill ${{ steps.start-surfpool.outputs.pid }}
+
   helpers:
     name: helpers - Lint, Build, and Test
     runs-on: ubuntu-latest

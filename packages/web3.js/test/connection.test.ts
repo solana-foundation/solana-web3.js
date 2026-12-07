@@ -118,7 +118,7 @@ import {
   mockRpcMessage,
   teardownSubscriptions,
 } from './mocks/rpc-subscriptions';
-import {MOCK_PORT, isLive, url} from './url';
+import {MOCK_PORT, isLive, isSurfpool, url} from './url';
 import {getUniqueAddress} from './utils/address';
 
 const SAMPLE_BLOCKHASH = blockhash(
@@ -2054,28 +2054,32 @@ describe('Connection', function () {
     }
   });
 
-  it('get leader schedule', {timeout: 30 * 1000}, async () => {
-    await mockRpcResponse({
-      method: 'getLeaderSchedule',
-      params: [null, {commitment: 'confirmed'}],
-      value: {
-        '123vij84ecQEKUvQ7gYMKxKwKF6PbYSzCzzURYA4xULY': [0, 1, 2, 3],
-        '8PTjAikKoAybKXcEPnDSoy8wSNNikUBJ1iKawJKQwXnB': [4, 5, 6, 7],
-      },
-    });
+  it.skipIf(isSurfpool)(
+    'get leader schedule',
+    {timeout: 30 * 1000},
+    async () => {
+      await mockRpcResponse({
+        method: 'getLeaderSchedule',
+        params: [null, {commitment: 'confirmed'}],
+        value: {
+          '123vij84ecQEKUvQ7gYMKxKwKF6PbYSzCzzURYA4xULY': [0, 1, 2, 3],
+          '8PTjAikKoAybKXcEPnDSoy8wSNNikUBJ1iKawJKQwXnB': [4, 5, 6, 7],
+        },
+      });
 
-    const leaderSchedule = await connection.getLeaderSchedule();
-    invariant(leaderSchedule !== null);
-    expect(Object.keys(leaderSchedule).length).to.be.at.least(1);
-    for (const key in leaderSchedule) {
-      const slots = leaderSchedule[key];
-      expect(Array.isArray(slots)).to.be.true;
-      expect(slots.length).to.be.at.least(4);
-      expect(typeof slots[0]).to.eq('bigint');
-    }
-  });
+      const leaderSchedule = await connection.getLeaderSchedule();
+      invariant(leaderSchedule !== null);
+      expect(Object.keys(leaderSchedule).length).to.be.at.least(1);
+      for (const key in leaderSchedule) {
+        const slots = leaderSchedule[key];
+        expect(Array.isArray(slots)).to.be.true;
+        expect(slots.length).to.be.at.least(4);
+        expect(typeof slots[0]).to.eq('bigint');
+      }
+    },
+  );
 
-  it('get leader schedule with config object', async () => {
+  it.skipIf(isSurfpool)('get leader schedule with config object', async () => {
     if (mockServer) {
       const identity = (await Keypair.generate()).publicKey.toBase58();
       await mockRpcResponse({
@@ -2101,66 +2105,72 @@ describe('Connection', function () {
     }
   });
 
-  it('get leader schedule for a slot with config object', async () => {
-    if (mockServer) {
-      const identity = (await Keypair.generate()).publicKey.toBase58();
-      await mockRpcResponse({
-        method: 'getLeaderSchedule',
-        params: [123, {commitment: 'confirmed', identity}],
-        value: {
-          '123vij84ecQEKUvQ7gYMKxKwKF6PbYSzCzzURYA4xULY': [0, 1, 2, 3],
-        },
-      });
+  it.skipIf(isSurfpool)(
+    'get leader schedule for a slot with config object',
+    async () => {
+      if (mockServer) {
+        const identity = (await Keypair.generate()).publicKey.toBase58();
+        await mockRpcResponse({
+          method: 'getLeaderSchedule',
+          params: [123, {commitment: 'confirmed', identity}],
+          value: {
+            '123vij84ecQEKUvQ7gYMKxKwKF6PbYSzCzzURYA4xULY': [0, 1, 2, 3],
+          },
+        });
 
-      const leaderSchedule = await connection.getLeaderSchedule(123, {
-        commitment: 'confirmed',
-        identity,
-      });
-      invariant(leaderSchedule !== null);
-      expect(Object.keys(leaderSchedule).length).to.eq(1);
-    } else {
-      const latestSlot = await connection.getSlot('confirmed');
-      const leaderSchedule = await connection.getLeaderSchedule(latestSlot, {
-        commitment: 'confirmed',
-      });
-      invariant(leaderSchedule !== null);
-      expect(Object.keys(leaderSchedule).length).to.be.greaterThan(0);
-    }
-  });
+        const leaderSchedule = await connection.getLeaderSchedule(123, {
+          commitment: 'confirmed',
+          identity,
+        });
+        invariant(leaderSchedule !== null);
+        expect(Object.keys(leaderSchedule).length).to.eq(1);
+      } else {
+        const latestSlot = await connection.getSlot('confirmed');
+        const leaderSchedule = await connection.getLeaderSchedule(latestSlot, {
+          commitment: 'confirmed',
+        });
+        invariant(leaderSchedule !== null);
+        expect(Object.keys(leaderSchedule).length).to.be.greaterThan(0);
+      }
+    },
+  );
 
-  it('get leader schedule keyed by vote account', async () => {
-    if (mockServer) {
-      const identity = (await Keypair.generate()).publicKey.toBase58();
-      const voteAccount = (await Keypair.generate()).publicKey.toBase58();
-      await mockRpcResponse({
-        method: 'getLeaderSchedule',
-        params: [
-          123,
-          {commitment: 'confirmed', identity, keyByVoteAccount: true},
-        ],
-        value: {
-          [voteAccount]: [0, 1, 2, 3],
-        },
-      });
+  it.skipIf(isSurfpool)(
+    'get leader schedule keyed by vote account',
+    async () => {
+      if (mockServer) {
+        const identity = (await Keypair.generate()).publicKey.toBase58();
+        const voteAccount = (await Keypair.generate()).publicKey.toBase58();
+        await mockRpcResponse({
+          method: 'getLeaderSchedule',
+          params: [
+            123,
+            {commitment: 'confirmed', identity, keyByVoteAccount: true},
+          ],
+          value: {
+            [voteAccount]: [0, 1, 2, 3],
+          },
+        });
 
-      const leaderSchedule = await connection.getLeaderSchedule(123, {
-        commitment: 'confirmed',
-        identity,
-        keyByVoteAccount: true,
-      });
-      invariant(leaderSchedule !== null);
-      expect(Object.keys(leaderSchedule)).to.eql([voteAccount]);
-      expect(leaderSchedule[voteAccount]).to.eql([0n, 1n, 2n, 3n]);
-    } else {
-      const leaderSchedule = await connection.getLeaderSchedule({
-        keyByVoteAccount: true,
-      });
-      invariant(leaderSchedule !== null);
-      expect(Object.keys(leaderSchedule).length).to.be.greaterThan(0);
-    }
-  });
+        const leaderSchedule = await connection.getLeaderSchedule(123, {
+          commitment: 'confirmed',
+          identity,
+          keyByVoteAccount: true,
+        });
+        invariant(leaderSchedule !== null);
+        expect(Object.keys(leaderSchedule)).to.eql([voteAccount]);
+        expect(leaderSchedule[voteAccount]).to.eql([0n, 1n, 2n, 3n]);
+      } else {
+        const leaderSchedule = await connection.getLeaderSchedule({
+          keyByVoteAccount: true,
+        });
+        invariant(leaderSchedule !== null);
+        expect(Object.keys(leaderSchedule).length).to.be.greaterThan(0);
+      }
+    },
+  );
 
-  it('get leader schedule for a slot', async () => {
+  it.skipIf(isSurfpool)('get leader schedule for a slot', async () => {
     await mockRpcResponse({
       method: 'getLeaderSchedule',
       params: [123, {commitment: 'confirmed'}],
@@ -2389,7 +2399,10 @@ describe('Connection', function () {
 
       expect(result).to.eq(signature);
     } else {
-      const result = await connection.requestAirdrop(recipient, 1_000);
+      const result = await connection.requestAirdrop(
+        recipient,
+        LAMPORTS_PER_SOL,
+      );
       expect(typeof result).to.eq('string');
       expect(result.length).to.be.greaterThan(0);
     }
@@ -2419,16 +2432,18 @@ describe('Connection', function () {
 
       expect(result).to.eq(signature);
     } else {
-      const result = await connection.requestAirdrop(recipient, 1_000, {
-        commitment: 'confirmed',
-      });
+      const result = await connection.requestAirdrop(
+        recipient,
+        LAMPORTS_PER_SOL,
+        {commitment: 'confirmed'},
+      );
       expect(typeof result).to.eq('string');
       expect(result.length).to.be.greaterThan(0);
     }
   });
 
   if (isLive) {
-    it('get vote accounts', async () => {
+    it.skipIf(isSurfpool)('get vote accounts', async () => {
       const voteAccounts = await connection.getVoteAccounts();
       expect(
         voteAccounts.current.concat(voteAccounts.delinquent).length,
@@ -3123,7 +3138,7 @@ describe('Connection', function () {
           signature = await connection.sendTransaction(transaction, [keypair]);
         }, 60 * 1000);
 
-        it(
+        it.skipIf(isSurfpool)(
           'confirms transactions using the last valid blockheight strategy',
           {timeout: 60 * 1000},
           async () => {
@@ -3229,7 +3244,7 @@ describe('Connection', function () {
           await transaction.sign(keypair);
         }, 60 * 1000);
 
-        it(
+        it.skipIf(isSurfpool)(
           'confirms transactions using the durable nonce strategy',
           {timeout: 60 * 1000},
           async () => {
@@ -5298,13 +5313,13 @@ describe('Connection', function () {
     });
     const firstSlot = Number(await connection.getFirstAvailableBlock());
 
-    // Find current block height
+    // Find current slot
     await mockRpcResponse({
-      method: 'getBlockHeight',
+      method: 'getSlot',
       params: [{commitment: commitment}],
       value: 10,
     });
-    const lastSlot = await connection.getBlockHeight(commitment);
+    const lastSlot = await connection.getSlot(commitment);
 
     const blockProductionConfig = {
       commitment: commitment,
@@ -6721,7 +6736,9 @@ describe('Connection', function () {
     const nullResponse = await connection.getTransaction(recentSignature, {
       commitment: 'finalized',
     });
-    expect(nullResponse).to.be.null;
+    if (!isSurfpool) {
+      expect(nullResponse).to.be.null;
+    }
   });
 
   it(
@@ -6892,7 +6909,9 @@ describe('Connection', function () {
         recentSignature,
         'finalized',
       );
-      expect(nullResponse).to.be.null;
+      if (!isSurfpool) {
+        expect(nullResponse).to.be.null;
+      }
     },
   );
 
@@ -6965,10 +6984,12 @@ describe('Connection', function () {
     let slot = Number(await connection.getFirstAvailableBlock());
 
     let transaction: string | undefined;
+    let blockFee: bigint | undefined;
     while (!transaction) {
       const block = await connection.getBlock(slot);
       if (block && block.transactions.length > 0) {
         transaction = block.transactions[0].transaction.signatures[0];
+        blockFee = block.transactions[0].meta?.fee;
         continue;
       }
       slot++;
@@ -7021,7 +7042,7 @@ describe('Connection', function () {
       expect.fail('Expected `getTransactions()` to return one result');
     }
     expect(firstResult.slot).to.eq(BigInt(slot));
-    expect(firstResult.meta?.fee).to.eq(10000n);
+    expect(firstResult.meta?.fee).to.eq(isSurfpool ? blockFee : 10000n);
     expect(firstResult.transaction.message.isAccountSigner(0)).to.be.true;
   });
 
@@ -7129,6 +7150,11 @@ describe('Connection', function () {
         }
       }
     });
+  }
+
+  async function availableSlotFrom(slot: number): Promise<number> {
+    if (mockServer) return slot;
+    return Math.max(slot, Number(await connection.getFirstAvailableBlock()));
   }
 
   describe('get parsed block', function () {
@@ -7239,10 +7265,13 @@ describe('Connection', function () {
           ],
         },
       });
-      const fullModeBlock = await connection.getParsedBlock(1, {
-        maxSupportedTransactionVersion: 0,
-        transactionDetails: 'full',
-      });
+      const fullModeBlock = await connection.getParsedBlock(
+        await availableSlotFrom(1),
+        {
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'full',
+        },
+      );
 
       invariant(fullModeBlock !== null);
       expect(fullModeBlock).not.to.have.property('signatures');
@@ -7281,10 +7310,13 @@ describe('Connection', function () {
           previousBlockhash: 'mDd5yMLfuroS1JVZMHo2VZLTgKXXNBXrzPR5UkzFD4X',
         },
       });
-      const noneModeBlock = await connection.getParsedBlock(1, {
-        maxSupportedTransactionVersion: 0,
-        transactionDetails: 'none',
-      });
+      const noneModeBlock = await connection.getParsedBlock(
+        await availableSlotFrom(1),
+        {
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'none',
+        },
+      );
 
       invariant(noneModeBlock !== null);
       expect(noneModeBlock).not.to.have.property('transactions');
@@ -7368,10 +7400,13 @@ describe('Connection', function () {
           ],
         },
       });
-      const accountsModeBlock = await connection.getParsedBlock(1, {
-        maxSupportedTransactionVersion: 0,
-        transactionDetails: 'accounts',
-      });
+      const accountsModeBlock = await connection.getParsedBlock(
+        await availableSlotFrom(1),
+        {
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'accounts',
+        },
+      );
       expect(accountsModeBlock).to.not.be.null;
       if (accountsModeBlock === null) {
         throw new Error('Expected parsed accounts-mode block response');
@@ -7416,10 +7451,13 @@ describe('Connection', function () {
           ],
         },
       });
-      const signaturesModeBlock = await connection.getParsedBlock(1, {
-        maxSupportedTransactionVersion: 0,
-        transactionDetails: 'signatures',
-      });
+      const signaturesModeBlock = await connection.getParsedBlock(
+        await availableSlotFrom(1),
+        {
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'signatures',
+        },
+      );
 
       expect(signaturesModeBlock).to.not.be.null;
       if (signaturesModeBlock === null) {
@@ -7669,11 +7707,13 @@ describe('Connection', function () {
           message: `Block not available for slot ${Number.MAX_SAFE_INTEGER}`,
         },
       });
-      await expect(
-        connection.getBlock(Number.MAX_SAFE_INTEGER),
-      ).rejects.toThrow(
-        `Block not available for slot ${Number.MAX_SAFE_INTEGER}`,
-      );
+      if (!isSurfpool) {
+        await expect(
+          connection.getBlock(Number.MAX_SAFE_INTEGER),
+        ).rejects.toThrow(
+          `Block not available for slot ${Number.MAX_SAFE_INTEGER}`,
+        );
+      }
     });
 
     it('can deserialize a response when `transactionDetails` is `full`', async () => {
@@ -7745,10 +7785,13 @@ describe('Connection', function () {
           ],
         },
       });
-      const fullModeBlock = await connection.getBlock(1, {
-        maxSupportedTransactionVersion: 0,
-        transactionDetails: 'full',
-      });
+      const fullModeBlock = await connection.getBlock(
+        await availableSlotFrom(1),
+        {
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'full',
+        },
+      );
 
       invariant(fullModeBlock !== null);
       expect(fullModeBlock).not.to.have.property('signatures');
@@ -7786,10 +7829,13 @@ describe('Connection', function () {
           previousBlockhash: 'mDd5yMLfuroS1JVZMHo2VZLTgKXXNBXrzPR5UkzFD4X',
         },
       });
-      const noneModeBlock = await connection.getBlock(1, {
-        maxSupportedTransactionVersion: 0,
-        transactionDetails: 'none',
-      });
+      const noneModeBlock = await connection.getBlock(
+        await availableSlotFrom(1),
+        {
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'none',
+        },
+      );
 
       invariant(noneModeBlock !== null);
       expect(noneModeBlock).not.to.have.property('transactions');
@@ -7872,10 +7918,13 @@ describe('Connection', function () {
           ],
         },
       });
-      const accountsModeBlock = await connection.getBlock(1, {
-        maxSupportedTransactionVersion: 0,
-        transactionDetails: 'accounts',
-      });
+      const accountsModeBlock = await connection.getBlock(
+        await availableSlotFrom(1),
+        {
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'accounts',
+        },
+      );
 
       invariant(accountsModeBlock !== null);
       expect(accountsModeBlock).not.to.have.property('signatures');
@@ -7916,10 +7965,13 @@ describe('Connection', function () {
           ],
         },
       });
-      const signaturesModeBlock = await connection.getBlock(1, {
-        maxSupportedTransactionVersion: 0,
-        transactionDetails: 'signatures',
-      });
+      const signaturesModeBlock = await connection.getBlock(
+        await availableSlotFrom(1),
+        {
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'signatures',
+        },
+      );
 
       expect(signaturesModeBlock).to.not.be.null;
       if (signaturesModeBlock === null) {
@@ -8126,11 +8178,13 @@ describe('Connection', function () {
           message: `Block not available for slot ${Number.MAX_SAFE_INTEGER}`,
         },
       });
-      await expect(
-        connection.getConfirmedBlock(Number.MAX_SAFE_INTEGER),
-      ).rejects.toThrow(
-        `Block not available for slot ${Number.MAX_SAFE_INTEGER}`,
-      );
+      if (!isSurfpool) {
+        await expect(
+          connection.getConfirmedBlock(Number.MAX_SAFE_INTEGER),
+        ).rejects.toThrow(
+          `Block not available for slot ${Number.MAX_SAFE_INTEGER}`,
+        );
+      }
     });
   });
 
@@ -8317,8 +8371,15 @@ describe('Connection', function () {
       value: [5, 6, 7],
     });
 
-    const blocks = await connection.getBlocksWithLimit(5, 3, 'confirmed');
-    expect(blocks).to.deep.equal([5n, 6n, 7n]);
+    const startSlot = await availableSlotFrom(5);
+    const blocks = await connection.getBlocksWithLimit(
+      startSlot,
+      3,
+      'confirmed',
+    );
+    expect(blocks).to.deep.equal(
+      [startSlot, startSlot + 1, startSlot + 2].map(BigInt),
+    );
   });
 
   it('get blocks with limit using config object', async () => {
@@ -8328,10 +8389,13 @@ describe('Connection', function () {
       value: [5, 6, 7],
     });
 
-    const blocks = await connection.getBlocksWithLimit(5, 3, {
+    const startSlot = await availableSlotFrom(5);
+    const blocks = await connection.getBlocksWithLimit(startSlot, 3, {
       commitment: 'confirmed',
     });
-    expect(blocks).to.deep.equal([5n, 6n, 7n]);
+    expect(blocks).to.deep.equal(
+      [startSlot, startSlot + 1, startSlot + 2].map(BigInt),
+    );
   });
 
   it('get blocks with limit accepts bigint start slots', async () => {
@@ -8379,7 +8443,9 @@ describe('Connection', function () {
         expect(Array.isArray(blockCommitment.commitment)).to.be.true;
         expect(typeof blockCommitment.commitment[0]).to.eq('bigint');
       }
-      expect(blockCommitment.totalStake > 0n).to.eq(true);
+      if (!isSurfpool) {
+        expect(blockCommitment.totalStake > 0n).to.eq(true);
+      }
     }
   });
 
@@ -8446,38 +8512,41 @@ describe('Connection', function () {
       expect(block0).to.not.have.property('rewards');
     });
 
-    it('gets the genesis block via the deprecated alias', async function () {
-      await mockRpcResponse({
-        method: 'getBlock',
-        params: [
-          0,
-          {
-            commitment: 'confirmed',
-            transactionDetails: 'signatures',
-            rewards: false,
+    it.skipIf(isSurfpool)(
+      'gets the genesis block via the deprecated alias',
+      async function () {
+        await mockRpcResponse({
+          method: 'getBlock',
+          params: [
+            0,
+            {
+              commitment: 'confirmed',
+              transactionDetails: 'signatures',
+              rewards: false,
+            },
+          ],
+          preserveBigIntJsonValues: true,
+          value: {
+            blockHeight: 0,
+            blockTime: LARGE_BLOCK_TIME,
+            blockhash: 'H5nJ91eGag3B5ZSRHZ7zG5ZwXJ6ywCt2hyR8xCsV7xMo',
+            previousBlockhash: 'H5nJ91eGag3B5ZSRHZ7zG5ZwXJ6ywCt2hyR8xCsV7xMo',
+            parentSlot: 0,
+            signatures: [],
           },
-        ],
-        preserveBigIntJsonValues: true,
-        value: {
-          blockHeight: 0,
-          blockTime: LARGE_BLOCK_TIME,
-          blockhash: 'H5nJ91eGag3B5ZSRHZ7zG5ZwXJ6ywCt2hyR8xCsV7xMo',
-          previousBlockhash: 'H5nJ91eGag3B5ZSRHZ7zG5ZwXJ6ywCt2hyR8xCsV7xMo',
-          parentSlot: 0,
-          signatures: [],
-        },
-      });
+        });
 
-      const block0 = await connection.getConfirmedBlockSignatures(0);
-      expect(block0.parentSlot).to.eq(0n);
-      expect(block0.blockHeight).to.eq(0n);
-      if (isLive) {
-        expect(typeof block0.blockTime).to.eq('bigint');
-      } else {
-        expect(block0.blockTime).to.eq(LARGE_BLOCK_TIME);
-      }
-      expect(block0.signatures).to.have.length(0);
-    });
+        const block0 = await connection.getConfirmedBlockSignatures(0);
+        expect(block0.parentSlot).to.eq(0n);
+        expect(block0.blockHeight).to.eq(0n);
+        if (isLive) {
+          expect(typeof block0.blockTime).to.eq('bigint');
+        } else {
+          expect(block0.blockTime).to.eq(LARGE_BLOCK_TIME);
+        }
+        expect(block0.signatures).to.have.length(0);
+      },
+    );
 
     it('gets a block having a parent', async function () {
       // Mock parent of block with transaction.
@@ -8577,11 +8646,13 @@ describe('Connection', function () {
           message: `Block not available for slot ${Number.MAX_SAFE_INTEGER}`,
         },
       });
-      await expect(
-        connection.getBlockSignatures(Number.MAX_SAFE_INTEGER),
-      ).rejects.toThrow(
-        `Block not available for slot ${Number.MAX_SAFE_INTEGER}`,
-      );
+      if (!isSurfpool) {
+        await expect(
+          connection.getBlockSignatures(Number.MAX_SAFE_INTEGER),
+        ).rejects.toThrow(
+          `Block not available for slot ${Number.MAX_SAFE_INTEGER}`,
+        );
+      }
     });
   });
 
@@ -8874,7 +8945,7 @@ describe('Connection', function () {
     expect(minimumLedgerSlot).to.be.at.least(0);
   });
 
-  it('get Alpenglow genesis certificate', async () => {
+  it.skipIf(isSurfpool)('get Alpenglow genesis certificate', async () => {
     if (!mockServer) {
       const cert = await connection.getAgGenesisCert();
       expect(cert).to.be.null;
@@ -8913,7 +8984,11 @@ describe('Connection', function () {
     });
 
     const firstAvailableBlock = await connection.getFirstAvailableBlock();
-    expect(firstAvailableBlock).to.eq(0n);
+    if (isSurfpool) {
+      expect(firstAvailableBlock).to.be.a('bigint');
+    } else {
+      expect(firstAvailableBlock).to.eq(0n);
+    }
   });
 
   it('get supply', async () => {
@@ -9149,9 +9224,11 @@ describe('Connection', function () {
         expect(largestAccount.decimals).to.eq(2);
         expect(largestAccount.uiAmount).to.eq(111.1);
 
-        await expect(
-          connection.getTokenLargestAccounts(newAccount),
-        ).rejects.toThrow();
+        if (!isSurfpool) {
+          await expect(
+            connection.getTokenLargestAccounts(newAccount),
+          ).rejects.toThrow();
+        }
       });
 
       it('get confirmed token transaction', async () => {
@@ -9344,17 +9421,19 @@ describe('Connection', function () {
         ).value;
         expect(noAccounts).to.have.length(0);
 
-        await expect(
-          connection.getTokenAccountsByOwner(testOwnerKeypair.publicKey, {
-            mint: newAccount,
-          }),
-        ).rejects.toThrow();
+        if (!isSurfpool) {
+          await expect(
+            connection.getTokenAccountsByOwner(testOwnerKeypair.publicKey, {
+              mint: newAccount,
+            }),
+          ).rejects.toThrow();
 
-        await expect(
-          connection.getTokenAccountsByOwner(testOwnerKeypair.publicKey, {
-            programId: newAccount,
-          }),
-        ).rejects.toThrow();
+          await expect(
+            connection.getTokenAccountsByOwner(testOwnerKeypair.publicKey, {
+              programId: newAccount,
+            }),
+          ).rejects.toThrow();
+        }
       });
     });
 
@@ -9579,7 +9658,9 @@ describe('Connection', function () {
       expect(typeof minimumStakeDelegation.context.slot).to.eq('bigint');
       expect(typeof minimumStakeDelegation.value).to.eq('bigint');
       expect(minimumStakeDelegation.context.slot > 0n).to.eq(true);
-      expect(minimumStakeDelegation.value > 0n).to.eq(true);
+      if (!isSurfpool) {
+        expect(minimumStakeDelegation.value > 0n).to.eq(true);
+      }
     }
   });
 
@@ -9901,7 +9982,9 @@ describe('Connection', function () {
       const {context, value} = await connection.getStakeMinimumDelegation();
       expect(typeof context.slot).to.eq('bigint');
       expect(typeof value).to.eq('bigint');
-      expect(value > 0n).to.eq(true);
+      if (!isSurfpool) {
+        expect(value > 0n).to.eq(true);
+      }
     });
 
     it('sendTransaction', async () => {
@@ -10293,6 +10376,16 @@ describe('Connection', function () {
     });
 
     describe('given an open websocket connection', () => {
+      // Subscriptions share one socket, so a slot notification means every
+      // subscription opened before it is active.
+      const waitForSlotNotification = () =>
+        new Promise<void>(resolve => {
+          const id = connection.onSlotChange(() => {
+            void connection.removeSlotChangeListener(id);
+            resolve();
+          });
+        });
+
       it('account change notification', {timeout: 20 * 1000}, async () => {
         const owner = await Keypair.generate();
 
@@ -10307,6 +10400,7 @@ describe('Connection', function () {
               );
             },
           );
+          await waitForSlotNotification();
           await connection.requestAirdrop(owner.publicKey, LAMPORTS_PER_SOL);
           const accountInfo = await accountInfoPromise;
           expect(accountInfo.lamports).to.eq(BigInt(LAMPORTS_PER_SOL));
@@ -10407,7 +10501,7 @@ describe('Connection', function () {
         }
       });
 
-      it('root notification', async () => {
+      it.skipIf(isSurfpool)('root notification', async () => {
         let subscriptionId: number | undefined;
         try {
           const atLeastTwoRoots = await new Promise<bigint[]>(resolve => {
@@ -10461,6 +10555,7 @@ describe('Connection', function () {
             );
           });
 
+          await waitForSlotNotification();
           // Execute a transaction so that we can pickup its logs.
           await connection.requestAirdrop(owner.publicKey, LAMPORTS_PER_SOL);
 
@@ -10525,7 +10620,7 @@ describe('Connection', function () {
           connection,
           transaction: new Transaction().add(createIx),
           signers: [payer],
-          commitment: 'processed',
+          commitment: 'confirmed',
         });
       });
 
@@ -10543,7 +10638,7 @@ describe('Connection', function () {
           connection,
           transaction,
           signers: [payer],
-          commitment: 'processed',
+          commitment: 'confirmed',
         });
       });
 
@@ -10559,7 +10654,7 @@ describe('Connection', function () {
           connection,
           transaction,
           signers: [payer],
-          commitment: 'processed',
+          commitment: 'confirmed',
         });
       });
 
@@ -10742,7 +10837,7 @@ describe('Connection', function () {
         expect(transferToAccount?.lamports).to.be.eq(BigInt(LAMPORTS_PER_SOL));
       });
 
-      it('getTransaction (failure)', async () => {
+      it.skipIf(isSurfpool)('getTransaction (failure)', async () => {
         try {
           const transaction = await connection.getTransaction(signature, {
             commitment: 'confirmed',
@@ -10789,7 +10884,7 @@ describe('Connection', function () {
         expect(fetchedMessage.addressTableLookups).to.eql(addressTableLookups);
       });
 
-      it('getParsedTransaction (failure)', async () => {
+      it.skipIf(isSurfpool)('getParsedTransaction (failure)', async () => {
         try {
           const transaction = await connection.getParsedTransaction(signature, {
             commitment: 'confirmed',
@@ -10856,21 +10951,25 @@ describe('Connection', function () {
         ]);
       });
 
-      it('getBlock (failure)', {timeout: 30 * 1000}, async () => {
-        const slot = await ensureTransactionSlot();
-        try {
-          const block = await connection.getBlock(slot, {
-            commitment: 'confirmed',
-          });
-          expect(block).to.be.null;
-        } catch (error) {
-          const message =
-            error instanceof Error ? error.message : String(error);
-          expect(message).to.include(
-            'Transaction version (0) is not supported',
-          );
-        }
-      });
+      it.skipIf(isSurfpool)(
+        'getBlock (failure)',
+        {timeout: 30 * 1000},
+        async () => {
+          const slot = await ensureTransactionSlot();
+          try {
+            const block = await connection.getBlock(slot, {
+              commitment: 'confirmed',
+            });
+            expect(block).to.be.null;
+          } catch (error) {
+            const message =
+              error instanceof Error ? error.message : String(error);
+            expect(message).to.include(
+              'Transaction version (0) is not supported',
+            );
+          }
+        },
+      );
 
       it('getBlock', {timeout: 30 * 1000}, async () => {
         const slot = await ensureTransactionSlot();

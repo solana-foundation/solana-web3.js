@@ -333,6 +333,9 @@ importers:
       '@solana/rpc-types':
         specifier: 'catalog:'
         version: 8.6.0(typescript@5.9.3)
+      '@solana/surfpool':
+        specifier: 'catalog:'
+        version: 1.9.0(@solana/kit@8.6.0(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
