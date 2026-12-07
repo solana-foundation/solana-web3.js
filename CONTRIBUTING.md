@@ -56,7 +56,7 @@ Also:
 
 ## Pull requests
 
-Fill in every section of the pull request template: the linked issue, the problem, the approach, how you tested it, and the [AI disclosure](#disclosure). Call out behavior changes, compatibility concerns, or follow-up work. CI fails the PR until the disclosure is declared.
+Fill in every section of the pull request template: the linked issue, the problem, the approach, and how you tested it. Call out behavior changes, compatibility concerns, or follow-up work.
 
 Name commits using [Conventional Commits](https://www.conventionalcommits.org/):
 
@@ -89,18 +89,6 @@ Be especially careful with AI-generated tests. A test that asserts a function re
 You must be able to explain every line of your diff without an LLM. Reviewers may ask you a pointed question about any part of the change; if the answer is pasted from a model or does not come, the PR is closed.
 
 Tool attribution left in a PR (a `Generated with Claude Code` footer, a `Co-Authored-By: Claude` trailer, a `cursor/` or `codex/` branch, and the like) tells us the submission was opened without being read. CI labels these `ai-unreviewed`, fails the check, and explains what to fix. PRs left in that state are closed.
-
-### Disclosure
-
-Disclosure is required. The pull request template has two boxes; check exactly one. If AI tooling was used, name the tool and the extent, for example:
-
-> I wrote all of the code for this feature, and had Claude update the documentation and create tests accordingly
-
-or
-
-> I architected the change and handed all implementation over to Codex
-
-Editor autocomplete of single keywords or short phrases does not count as AI tooling.
 
 ### Communication
 

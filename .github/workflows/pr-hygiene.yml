@@ -17,30 +17,3 @@ concurrency:
 jobs:
   pr-hygiene:
     uses: solana-foundation/github-workflows/.github/workflows/pr-hygiene.yml@326993a9ccdf8ca4bb8dda940f786b1639973fc4 # v0.7.0
-
-  disclosure:
-    name: AI disclosure declared
-    if: github.event.pull_request.state == 'open' && github.event.pull_request.user.type != 'Bot'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Require exactly one disclosure box
-        env:
-          BODY: ${{ github.event.pull_request.body }}
-        run: |
-          body=$(perl -0777 -pe 's/<!--.*?-->//gs' <<<"$BODY")
-          no_ai=$(grep -ciE '^\s*[-*] \[x\] No AI tooling was used' <<<"$body" || true)
-          used_ai=$(grep -ciE '^\s*[-*] \[x\] AI tooling was used' <<<"$body" || true)
-
-          if (( no_ai + used_ai != 1 )); then
-            echo "::error::Check exactly one AI disclosure box in the PR description (see .github/PULL_REQUEST_TEMPLATE.md)."
-            exit 1
-          fi
-
-          if (( used_ai == 1 )) && ! grep -qiE 'Tool and extent:\s*\S' <<<"$body"; then
-            echo "::error::State which AI tool was used and to what extent after 'Tool and extent:'."
-            exit 1
-          fi
-
-          echo "AI disclosure present."
