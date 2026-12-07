@@ -184,7 +184,7 @@ describe('SolanaJSONRPCError', () => {
         SolanaJSONRPCErrorCode.JSON_RPC_SERVER_ERROR_SLOT_SKIPPED,
       );
       expect(error.message).to.eq(
-        `failed to get block: ${SKIPPED_SLOT_MESSAGE}`,
+        `failed to get confirmed block: ${SKIPPED_SLOT_MESSAGE}`,
       );
     });
 

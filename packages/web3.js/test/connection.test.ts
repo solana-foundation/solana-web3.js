@@ -6343,6 +6343,66 @@ describe('Connection', function () {
           payerKey,
         );
       });
+
+      const parsedBlockResult = {
+        ...encodedBlock,
+        rewards: [],
+        transactions: [
+          {
+            meta: parsedTransactionResult.meta,
+            transaction: parsedTransactionResult.transaction,
+            version: parsedTransactionResult.version,
+          },
+        ],
+      };
+
+      it('getBlock returns parsed transactions with jsonParsed encoding', async () => {
+        const {fetchConnection, sentParams} =
+          connectionCapturingParams(parsedBlockResult);
+
+        const block = await fetchConnection.getBlock(1, {
+          encoding: 'jsonParsed',
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'full',
+        });
+
+        expect(sentParams).to.eql([
+          [
+            1,
+            {
+              commitment: 'confirmed',
+              encoding: 'jsonParsed',
+              maxSupportedTransactionVersion: 0,
+              transactionDetails: 'full',
+            },
+          ],
+        ]);
+        invariant(block !== null);
+        const [blockTransaction] = block.transactions;
+        const [payer] = blockTransaction.transaction.message.accountKeys;
+        expect(payer.pubkey.equals(payerKey)).to.be.true;
+        expect(payer.signer).to.be.true;
+        const [instruction] = blockTransaction.transaction.message.instructions;
+        invariant('parsed' in instruction);
+        expect(instruction.program).to.eq('system');
+        expect(blockTransaction.version).to.eq(0);
+        expect(blockTransaction.meta?.fee).to.eq(5000n);
+      });
+
+      it('getParsedBlock requests jsonParsed even when the config carries another encoding', async () => {
+        const {fetchConnection, sentParams} =
+          connectionCapturingParams(parsedBlockResult);
+        const config: GetBlockWithEncodingConfig = {encoding: 'base64'};
+
+        const block = await fetchConnection.getParsedBlock(1, config);
+
+        expect(sentParams).to.eql([
+          [1, {commitment: 'confirmed', encoding: 'jsonParsed'}],
+        ]);
+        expect(
+          block?.transactions[0].transaction.message.accountKeys,
+        ).to.have.length(2);
+      });
     });
 
     describe('getTransactionsForAddress', () => {
@@ -7525,7 +7585,6 @@ describe('Connection', function () {
           1,
           {
             commitment: 'confirmed',
-            encoding: 'jsonParsed',
             maxSupportedTransactionVersion: 0,
             transactionDetails: 'accounts',
           },
