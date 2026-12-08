@@ -28,6 +28,7 @@ import type {
   Finality,
   GetFullTransactionsForAddressConfig,
   GetProgramAccountsFilter,
+  GetBlockWithEncodingConfig,
   GetVersionedBlockConfig,
   GetTransactionWithEncodingConfig,
   GetVersionedTransactionConfig,
@@ -117,17 +118,9 @@ export type TypedFullBlockConfig = Readonly<{
   transactionDetails?: 'full';
 }>;
 
-export type TypedParsedBlockConfig = Readonly<{
-  commitment?: Finality;
-  encoding: 'jsonParsed';
-  maxSupportedTransactionVersion?: GetVersionedBlockConfig['maxSupportedTransactionVersion'];
-  rewards?: GetVersionedBlockConfig['rewards'];
-  transactionDetails?: 'full';
-}>;
-
-export type TypedParsedAccountsModeBlockConfig = TypedAccountsModeBlockConfig &
+export type TypedEncodedFullBlockConfig = TypedFullBlockConfig &
   Readonly<{
-    encoding: 'jsonParsed';
+    encoding: 'base64' | 'jsonParsed';
   }>;
 
 export type TypedTransactionConfig = Readonly<{
@@ -168,9 +161,8 @@ export type TypedEncodedTransactionConfig = TypedTransactionConfig &
 export type TypedBlockRequestConfig =
   | TypedBlockWithoutTransactionsConfig<TypedBlockWithoutTransactionsMode>
   | TypedAccountsModeBlockConfig
-  | TypedParsedAccountsModeBlockConfig
   | TypedFullBlockConfig
-  | TypedParsedBlockConfig;
+  | TypedEncodedFullBlockConfig;
 
 function coerceToBase58EncodedBytes(bytes: string): Base58EncodedBytes {
   BASE58_ENCODER.encode(bytes);
@@ -228,56 +220,42 @@ export function buildTypedAccountsBlockConfig(
         'maxSupportedTransactionVersion' | 'rewards'
       >
     | undefined,
-  parseTransactions: boolean,
-): TypedAccountsModeBlockConfig | TypedParsedAccountsModeBlockConfig {
-  return parseTransactions
-    ? ({
-        encoding: 'jsonParsed',
-        ...getTypedBlockConfigBase(finality, config),
-        transactionDetails: 'accounts',
-      } satisfies TypedParsedAccountsModeBlockConfig)
-    : ({
-        ...getTypedBlockConfigBase(finality, config),
-        transactionDetails: 'accounts',
-      } satisfies TypedAccountsModeBlockConfig);
+): TypedAccountsModeBlockConfig {
+  return {
+    ...getTypedBlockConfigBase(finality, config),
+    transactionDetails: 'accounts',
+  };
 }
 
 export function buildTypedFullBlockConfig(
   finality: Finality | undefined,
   config:
     | Pick<
-        GetVersionedBlockConfig,
-        'maxSupportedTransactionVersion' | 'rewards' | 'transactionDetails'
+        GetBlockWithEncodingConfig,
+        | 'encoding'
+        | 'maxSupportedTransactionVersion'
+        | 'rewards'
+        | 'transactionDetails'
       >
     | undefined,
   hasRawConfig: boolean,
-): TypedFullBlockConfig | undefined {
+): TypedEncodedFullBlockConfig | TypedFullBlockConfig | undefined {
+  const encodingConfig =
+    config?.encoding === 'base64' || config?.encoding === 'jsonParsed'
+      ? {encoding: config.encoding}
+      : null;
+
   if (config?.transactionDetails === 'full') {
     return {
+      ...encodingConfig,
       ...getTypedBlockConfigBase(finality, config),
       transactionDetails: 'full',
     };
   }
 
-  return hasRawConfig ? getTypedBlockConfigBase(finality, config) : undefined;
-}
-
-export function buildTypedParsedFullBlockConfig(
-  finality: Finality | undefined,
-  config:
-    | Pick<
-        GetVersionedBlockConfig,
-        'maxSupportedTransactionVersion' | 'rewards' | 'transactionDetails'
-      >
-    | undefined,
-): TypedParsedBlockConfig {
-  return {
-    encoding: 'jsonParsed',
-    ...getTypedBlockConfigBase(finality, config),
-    ...(config?.transactionDetails === 'full'
-      ? {transactionDetails: 'full' as const}
-      : null),
-  } satisfies TypedParsedBlockConfig;
+  return hasRawConfig
+    ? {...encodingConfig, ...getTypedBlockConfigBase(finality, config)}
+    : undefined;
 }
 
 function getTypedTransactionConfigBase(

@@ -88,7 +88,6 @@ import {SendTransactionError, SolanaJSONRPCError} from './errors';
 import {
   buildTypedAccountsBlockConfig,
   buildTypedFullBlockConfig,
-  buildTypedParsedFullBlockConfig,
   buildTypedSignatureStatusesConfig,
   buildTypedTransactionConfig,
   buildTypedTransactionsForAddressConfig,
@@ -97,11 +96,11 @@ import {
   getTypedBlockWithoutTransactionsConfig,
   type TypedBlocksRequestConfig,
   type TypedBlockRequestConfig,
+  type TypedEncodedFullBlockConfig,
   type TypedEncodedTransactionConfig,
   type TypedFullBlockConfig,
   type TypedInflationRewardRequestConfig,
   type TypedLeaderScheduleRequestConfig,
-  type TypedParsedBlockConfig,
   type TypedRpcRequestMethod,
   type TypedSimulateTransactionRequestConfig,
   type TypedTransactionConfig,
@@ -117,6 +116,7 @@ import {
   mapKeyedParsedAccountInfos,
   mapSimulatedTransactionResponseValue,
   mapTypedAccountsModeBlockTransactions,
+  mapTypedEncodedBlockTransaction,
   mapTypedEncodedTransactionResponse,
   mapTypedFullBlockTransaction,
   mapTypedParsedBlockTransaction,
@@ -821,6 +821,22 @@ export type GetVersionedBlockConfig = {
    * pre_token_balances, and post_token_balances.
    */
   transactionDetails?: 'accounts' | 'full' | 'none' | 'signatures';
+};
+
+/**
+ * Configuration object for changing `getBlock` query behavior, including how
+ * each transaction is encoded in the response
+ */
+export type GetBlockWithEncodingConfig = GetVersionedBlockConfig & {
+  /**
+   * How each transaction is encoded in the response when `transactionDetails`
+   * is omitted or `'full'` (default: `'json'`). Ignored in the other modes.
+   *
+   * - `'json'` returns a {@link VersionedBlockResponse}
+   * - `'jsonParsed'` returns a {@link ParsedBlockResponse}
+   * - `'base64'` returns a {@link Base64BlockResponse}
+   */
+  encoding?: 'base64' | 'json' | 'jsonParsed';
 };
 
 /**
@@ -1713,6 +1729,22 @@ export type VersionedBlockResponse = BlockResponseBase & {
 };
 
 /**
+ * A processed block fetched from the RPC API, with each wire transaction encoded as base64
+ */
+export type Base64BlockResponse = BlockResponseBase & {
+  /** Vector of transactions with status meta and the encoded wire transaction */
+  transactions: Array<
+    Overwrite<
+      TransactionForFullBase64<0 | 1>,
+      {
+        meta: VersionedBlockResponseTransactionMeta | null;
+        version?: TransactionVersion;
+      }
+    >
+  >;
+};
+
+/**
  * A processed block fetched from the RPC API where the `transactionDetails` mode is `accounts`
  */
 export type VersionedAccountsModeBlockResponse = Omit<
@@ -2292,6 +2324,13 @@ type TypedFullBlockSource = RpcBlockLike & {
   )[];
 };
 
+type TypedEncodedFullBlockSource = RpcBlockLike & {
+  transactions: readonly (
+    | TransactionForFullBase64<void>
+    | TransactionForFullBase64<0 | 1>
+  )[];
+};
+
 type TypedParsedBlockSource = RpcBlockLike & {
   transactions: readonly (
     | TransactionForFullJsonParsed<void>
@@ -2349,19 +2388,25 @@ type TypedRpcClient = ReturnType<typeof createKitRpcClient>['typedRpc'];
 
 type TypedBlockMappers<
   TAccountsBlockResult,
-  TFullBlockSource extends TypedFullBlockSource | TypedParsedBlockSource,
+  TFullBlockSource extends
+    | TypedFullBlockSource
+    | TypedEncodedFullBlockSource
+    | TypedParsedBlockSource,
   TFullBlockResult,
 > = Readonly<{
   mapAccountsBlock: (
     block: TypedAccountsModeBlockSource,
   ) => TAccountsBlockResult;
-  fullConfig: TypedFullBlockConfig | TypedParsedBlockConfig | undefined;
+  fullConfig: TypedFullBlockConfig | TypedEncodedFullBlockConfig | undefined;
   mapFullBlock: (block: TFullBlockSource) => TFullBlockResult;
 }>;
 
 async function fetchTypedBlockWithMappers<
   TAccountsBlockResult,
-  TFullBlockSource extends TypedFullBlockSource | TypedParsedBlockSource,
+  TFullBlockSource extends
+    | TypedFullBlockSource
+    | TypedEncodedFullBlockSource
+    | TypedParsedBlockSource,
   TFullBlockResult,
 >(
   typedRpc: TypedRpcClient,
@@ -2409,11 +2454,7 @@ async function fetchTypedBlockWithMappers<
         : null;
     }
     case 'accounts': {
-      const accountsConfig = buildTypedAccountsBlockConfig(
-        finality,
-        config,
-        args.fullConfig != null && 'encoding' in args.fullConfig,
-      );
+      const accountsConfig = buildTypedAccountsBlockConfig(finality, config);
       const result = await sendTypedBlockRequest<TypedAccountsModeBlockSource>(
         typedRpc,
         slot,
@@ -5064,13 +5105,40 @@ export class Connection
   }
 
   /**
+   * Fetch a processed block from the cluster with base64-encoded wire
+   * transactions.
+   */
+  async getBlock(
+    slot: number | bigint,
+    rawConfig: GetBlockWithEncodingConfig & {
+      encoding: 'base64';
+      transactionDetails?: 'full';
+    },
+  ): Promise<Base64BlockResponse | null>;
+
+  /**
+   * Fetch a processed block from the cluster, with each transaction's
+   * instructions parsed by the RPC where a parser is available.
+   */
+  async getBlock(
+    slot: number | bigint,
+    rawConfig: GetBlockWithEncodingConfig & {
+      encoding: 'jsonParsed';
+      transactionDetails?: 'full';
+    },
+  ): Promise<ParsedBlockResponse | null>;
+
+  /**
    * @deprecated Instead, call `getBlock` using a `GetVersionedBlockConfig` by
    * setting the `maxSupportedTransactionVersion` property.
    */
 
   async getBlock(
     slot: number | bigint,
-    rawConfig: GetBlockConfig & {transactionDetails: 'accounts'},
+    rawConfig: GetBlockConfig & {
+      encoding?: GetBlockWithEncodingConfig['encoding'];
+      transactionDetails: 'accounts';
+    },
   ): Promise<AccountsModeBlockResponse | null>;
 
   /**
@@ -5080,7 +5148,10 @@ export class Connection
 
   async getBlock(
     slot: number | bigint,
-    rawConfig: GetBlockConfig & {transactionDetails: 'none'},
+    rawConfig: GetBlockConfig & {
+      encoding?: GetBlockWithEncodingConfig['encoding'];
+      transactionDetails: 'none';
+    },
   ): Promise<NoneModeBlockResponse | null>;
 
   /**
@@ -5090,7 +5161,10 @@ export class Connection
 
   async getBlock(
     slot: number | bigint,
-    rawConfig: GetBlockConfig & {transactionDetails: 'signatures'},
+    rawConfig: GetBlockConfig & {
+      encoding?: GetBlockWithEncodingConfig['encoding'];
+      transactionDetails: 'signatures';
+    },
   ): Promise<SignaturesModeBlockResponse | null>;
 
   /**
@@ -5102,7 +5176,7 @@ export class Connection
 
   async getBlock(
     slot: number | bigint,
-    rawConfig?: GetBlockConfig,
+    rawConfig?: GetBlockConfig & {encoding?: 'json'},
   ): Promise<BlockResponse | null>;
 
   /**
@@ -5111,23 +5185,8 @@ export class Connection
 
   async getBlock(
     slot: number | bigint,
-    rawConfig: GetVersionedBlockConfig & {transactionDetails: 'accounts'},
+    rawConfig: GetBlockWithEncodingConfig & {transactionDetails: 'accounts'},
   ): Promise<VersionedAccountsModeBlockResponse | null>;
-
-  async getBlock(
-    slot: number | bigint,
-    rawConfig: GetVersionedBlockConfig & {transactionDetails: 'none'},
-  ): Promise<VersionedNoneModeBlockResponse | null>;
-
-  async getBlock(
-    slot: number | bigint,
-    rawConfig: GetVersionedBlockConfig & {transactionDetails: 'signatures'},
-  ): Promise<VersionedSignaturesModeBlockResponse | null>;
-
-  async getBlock(
-    slot: number | bigint,
-    rawConfig?: GetVersionedBlockConfig,
-  ): Promise<VersionedBlockResponse | null>;
 
   /**
    * Fetch a processed block from the cluster.
@@ -5135,9 +5194,51 @@ export class Connection
 
   async getBlock(
     slot: number | bigint,
-    rawConfig?: GetVersionedBlockConfig,
+    rawConfig: GetBlockWithEncodingConfig & {transactionDetails: 'none'},
+  ): Promise<VersionedNoneModeBlockResponse | null>;
+
+  /**
+   * Fetch a processed block from the cluster.
+   */
+
+  async getBlock(
+    slot: number | bigint,
+    rawConfig: GetBlockWithEncodingConfig & {transactionDetails: 'signatures'},
+  ): Promise<VersionedSignaturesModeBlockResponse | null>;
+
+  /**
+   * Fetch a processed block from the cluster.
+   */
+
+  async getBlock(
+    slot: number | bigint,
+    rawConfig?: GetBlockWithEncodingConfig & {encoding?: 'json'},
+  ): Promise<VersionedBlockResponse | null>;
+
+  /**
+   * Fetch a processed block from the cluster. The shape of the response
+   * depends on the `transactionDetails` and `encoding` of the config.
+   */
+  async getBlock(
+    slot: number | bigint,
+    rawConfig?: GetBlockWithEncodingConfig,
   ): Promise<
     | VersionedBlockResponse
+    | ParsedBlockResponse
+    | Base64BlockResponse
+    | VersionedAccountsModeBlockResponse
+    | VersionedNoneModeBlockResponse
+    | VersionedSignaturesModeBlockResponse
+    | null
+  >;
+
+  async getBlock(
+    slot: number | bigint,
+    rawConfig?: GetBlockWithEncodingConfig,
+  ): Promise<
+    | VersionedBlockResponse
+    | ParsedBlockResponse
+    | Base64BlockResponse
     | VersionedAccountsModeBlockResponse
     | VersionedNoneModeBlockResponse
     | VersionedSignaturesModeBlockResponse
@@ -5155,8 +5256,10 @@ export class Connection
     try {
       return await fetchTypedBlockWithMappers<
         VersionedAccountsModeBlockResponse,
-        TypedFullBlockSource,
-        VersionedBlockResponse
+        | TypedFullBlockSource
+        | TypedEncodedFullBlockSource
+        | TypedParsedBlockSource,
+        VersionedBlockResponse | ParsedBlockResponse | Base64BlockResponse
       >(this._typedRpc, rpcSlot, finality, config, {
         mapAccountsBlock: (result: TypedAccountsModeBlockSource) => ({
           ...mapBlockBase(result),
@@ -5165,10 +5268,36 @@ export class Connection
           ),
         }),
         fullConfig,
-        mapFullBlock: (result: TypedFullBlockSource) => ({
-          ...mapBlockBase(result),
-          transactions: result.transactions.map(mapTypedFullBlockTransaction),
-        }),
+        mapFullBlock: (
+          result:
+            | TypedFullBlockSource
+            | TypedEncodedFullBlockSource
+            | TypedParsedBlockSource,
+        ) => {
+          switch (config?.encoding) {
+            case 'base64':
+              return {
+                ...mapBlockBase(result),
+                transactions: (
+                  result as TypedEncodedFullBlockSource
+                ).transactions.map(mapTypedEncodedBlockTransaction),
+              };
+            case 'jsonParsed':
+              return {
+                ...mapBlockBase(result),
+                transactions: (
+                  result as TypedParsedBlockSource
+                ).transactions.map(mapTypedParsedBlockTransaction),
+              };
+            default:
+              return {
+                ...mapBlockBase(result),
+                transactions: (result as TypedFullBlockSource).transactions.map(
+                  mapTypedFullBlockTransaction,
+                ),
+              };
+          }
+        },
       });
     } catch (error) {
       throwSolanaRpcErrorIfNeeded(error, 'failed to get confirmed block');
@@ -5177,22 +5306,39 @@ export class Connection
 
   /**
    * Fetch parsed transaction details for a confirmed or finalized block
+   *
+   * @deprecated Instead, call {@link getBlock} with `encoding: 'jsonParsed'`.
    */
   async getParsedBlock(
     slot: number | bigint,
     rawConfig: GetVersionedBlockConfig & {transactionDetails: 'accounts'},
   ): Promise<ParsedAccountsModeBlockResponse | null>;
 
+  /**
+   * Fetch parsed transaction details for a confirmed or finalized block
+   *
+   * @deprecated Instead, call {@link getBlock} with `encoding: 'jsonParsed'`.
+   */
   async getParsedBlock(
     slot: number | bigint,
     rawConfig: GetVersionedBlockConfig & {transactionDetails: 'none'},
   ): Promise<ParsedNoneModeBlockResponse | null>;
 
+  /**
+   * Fetch parsed transaction details for a confirmed or finalized block
+   *
+   * @deprecated Instead, call {@link getBlock} with `encoding: 'jsonParsed'`.
+   */
   async getParsedBlock(
     slot: number | bigint,
     rawConfig: GetVersionedBlockConfig & {transactionDetails: 'signatures'},
   ): Promise<ParsedSignaturesModeBlockResponse | null>;
 
+  /**
+   * Fetch parsed transaction details for a confirmed or finalized block
+   *
+   * @deprecated Instead, call {@link getBlock} with `encoding: 'jsonParsed'`.
+   */
   async getParsedBlock(
     slot: number | bigint,
     rawConfig?: GetVersionedBlockConfig,
@@ -5208,34 +5354,15 @@ export class Connection
     | ParsedSignaturesModeBlockResponse
     | null
   > {
-    const {commitment, config} = extractCommitmentFromConfig(rawConfig);
-    const finality = this._resolveSupportedFinality(commitment);
-    const rpcSlot = coerceNumericToBigInt(slot, 'slot');
-    const fullConfig = buildTypedParsedFullBlockConfig(finality, config);
-
-    try {
-      return await fetchTypedBlockWithMappers<
-        ParsedAccountsModeBlockResponse,
-        TypedParsedBlockSource,
-        ParsedBlockResponse
-      >(this._typedRpc, rpcSlot, finality, config, {
-        mapAccountsBlock: (result: TypedAccountsModeBlockSource) => ({
-          ...mapBlockBase(result),
-          transactions: mapTypedAccountsModeBlockTransactions(
-            result.transactions,
-          ) as ParsedAccountsModeBlockResponse['transactions'],
-        }),
-        fullConfig,
-        mapFullBlock: (result: TypedParsedBlockSource) => ({
-          ...mapBlockBase(result),
-          transactions: result.transactions.map(
-            mapTypedParsedBlockTransaction,
-          ) as ParsedBlockResponse['transactions'],
-        }),
-      });
-    } catch (error) {
-      throwSolanaRpcErrorIfNeeded(error, 'failed to get block');
-    }
+    return (await this.getBlock(slot, {
+      ...rawConfig,
+      encoding: 'jsonParsed',
+    })) as
+      | ParsedBlockResponse
+      | ParsedAccountsModeBlockResponse
+      | ParsedNoneModeBlockResponse
+      | ParsedSignaturesModeBlockResponse
+      | null;
   }
 
   /*

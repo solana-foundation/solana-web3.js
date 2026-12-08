@@ -74,6 +74,7 @@ import {
   Commitment,
   ConfirmedBlock,
   Context,
+  GetBlockWithEncodingConfig,
   GetFullTransactionsForAddressConfig,
   GetTransactionWithEncodingConfig,
   GetVersionedTransactionConfig,
@@ -5800,6 +5801,17 @@ describe('Connection', function () {
         preBalances: [499260352380, 1],
         status: {Ok: null},
       };
+      const encodedBlock = {
+        blockHeight: 0,
+        blockTime: 1614281964,
+        blockhash: '57zQNBZBEiHsCZFqsaY6h176ioXy5MsSLmcvHkEyaLGy',
+        parentSlot: 0,
+        previousBlockhash: 'H5nJ91eGag3B5ZSRHZ7zG5ZwXJ6ywCt2hyR8xCsV7xMo',
+      };
+      const loadedAddresses = {
+        readonly: [PublicKey.default.toBase58()],
+        writable: ['57zQNBZBEiHsCZFqsaY6h176ioXy5MsSLmcvHkEyaLGy'],
+      };
       const connectionCapturingParams = (result: unknown) => {
         const sentParams: unknown[] = [];
         const fetchConnection = new Connection(url, {
@@ -6123,6 +6135,273 @@ describe('Connection', function () {
 
         expect(sentParams).to.eql([[signatures[0], {encoding: 'jsonParsed'}]]);
         expect(response[0]?.transaction.message.accountKeys).to.have.length(2);
+      });
+
+      for (const {bytes, label, version} of wireTransactions) {
+        it(`getBlock passes a ${label} transaction through as base64 with mapped meta`, async () => {
+          const transaction = [BASE64_CODEC.decode(bytes), 'base64'];
+          const meta =
+            version === 'legacy'
+              ? encodedTransactionMeta
+              : {...encodedTransactionMeta, loadedAddresses};
+          await mockRpcResponse({
+            method: 'getBlock',
+            params: [
+              1,
+              {
+                commitment: 'confirmed',
+                encoding: 'base64',
+                maxSupportedTransactionVersion: 1,
+                transactionDetails: 'full',
+              },
+            ],
+            value: {
+              ...encodedBlock,
+              rewards: [],
+              transactions: [{meta, transaction, version}],
+            },
+          });
+
+          const block = await connection.getBlock(1, {
+            encoding: 'base64',
+            maxSupportedTransactionVersion: 1,
+            transactionDetails: 'full',
+          });
+
+          invariant(block !== null);
+          const blockTransaction = block.transactions[0];
+          expect(blockTransaction.transaction).to.eql(transaction);
+          expect(blockTransaction.version).to.eq(version);
+          expect(blockTransaction.meta?.fee).to.eq(5000n);
+          expect(blockTransaction.meta?.preBalances).to.eql([
+            499260352380n,
+            1n,
+          ]);
+          expect(blockTransaction.meta?.postBalances).to.eql([
+            499260347379n,
+            1n,
+          ]);
+          expect(blockTransaction.meta?.loadedAddresses).to.eql(
+            version === 'legacy'
+              ? undefined
+              : {
+                  readonly: loadedAddresses.readonly.map(
+                    address => new PublicKey(address),
+                  ),
+                  writable: loadedAddresses.writable.map(
+                    address => new PublicKey(address),
+                  ),
+                },
+          );
+        });
+      }
+
+      it('getBlock forwards rewards: false with an encoding', async () => {
+        const {fetchConnection, sentParams} = connectionCapturingParams({
+          ...encodedBlock,
+          transactions: [],
+        });
+
+        await fetchConnection.getBlock(1, {encoding: 'base64', rewards: false});
+
+        expect(sentParams).to.eql([
+          [1, {commitment: 'confirmed', encoding: 'base64', rewards: false}],
+        ]);
+      });
+
+      it('getBlock omits the version of encoded transactions without maxSupportedTransactionVersion', async () => {
+        const transaction = [
+          BASE64_CODEC.decode(wireTransactions[0].bytes),
+          'base64',
+        ];
+        const {fetchConnection, sentParams} = connectionCapturingParams({
+          ...encodedBlock,
+          rewards: [],
+          transactions: [{meta: encodedTransactionMeta, transaction}],
+        });
+
+        const block = await fetchConnection.getBlock(1, {encoding: 'base64'});
+
+        expect(sentParams).to.eql([
+          [1, {commitment: 'confirmed', encoding: 'base64'}],
+        ]);
+        invariant(block !== null);
+        expect(block.transactions[0].transaction).to.eql(transaction);
+        expect(block.transactions[0]).not.to.have.property('version');
+      });
+
+      it('getBlock does not send the default json encoding', async () => {
+        const {fetchConnection, sentParams} = connectionCapturingParams(null);
+
+        const block = await fetchConnection.getBlock(1, {
+          encoding: 'json',
+          maxSupportedTransactionVersion: 0,
+        });
+
+        expect(sentParams).to.eql([
+          [1, {commitment: 'confirmed', maxSupportedTransactionVersion: 0}],
+        ]);
+        expect(block).to.be.null;
+      });
+
+      it('getBlock does not narrow the response for a config variable with an optional encoding', async () => {
+        const transaction = [
+          BASE64_CODEC.decode(wireTransactions[1].bytes),
+          'base64',
+        ];
+        const {fetchConnection} = connectionCapturingParams({
+          ...encodedBlock,
+          rewards: [],
+          transactions: [
+            {meta: encodedTransactionMeta, transaction, version: 0},
+          ],
+        });
+        const config: GetBlockWithEncodingConfig = {
+          encoding: 'base64',
+          maxSupportedTransactionVersion: 0,
+        };
+
+        const block = await fetchConnection.getBlock(1, config);
+
+        invariant(block !== null);
+        invariant('transactions' in block);
+        const [blockTransaction] = block.transactions;
+        invariant(blockTransaction !== undefined);
+        // @ts-expect-error The transaction may be a base64 tuple, which has no message.
+        expect(blockTransaction.transaction.message).to.be.undefined;
+        expect(blockTransaction.transaction).to.eql(transaction);
+      });
+
+      it('getBlock types a json encoding outside full mode by its mode', async () => {
+        const {fetchConnection, sentParams} = connectionCapturingParams({
+          ...encodedBlock,
+          signatures: [signatures[0]],
+        });
+
+        const block = await fetchConnection.getBlock(1, {
+          encoding: 'json',
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'signatures',
+        });
+
+        expect(sentParams).to.eql([
+          [
+            1,
+            {
+              commitment: 'confirmed',
+              maxSupportedTransactionVersion: 0,
+              transactionDetails: 'signatures',
+            },
+          ],
+        ]);
+        invariant(block !== null);
+        expect(block.signatures).to.eql([signatures[0]]);
+      });
+
+      it('getBlock does not send an encoding outside full mode', async () => {
+        const config = {
+          encoding: 'base64',
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'accounts',
+        } as const;
+        const {fetchConnection, sentParams} = connectionCapturingParams({
+          ...encodedBlock,
+          rewards: [],
+          transactions: [
+            {
+              meta: encodedTransactionMeta,
+              transaction: {
+                accountKeys: [
+                  {
+                    pubkey: payerKey.toBase58(),
+                    signer: true,
+                    source: 'transaction',
+                    writable: true,
+                  },
+                ],
+                signatures: [signatures[0]],
+              },
+              version: 0,
+            },
+          ],
+        });
+
+        const block = await fetchConnection.getBlock(1, config);
+
+        expect(sentParams).to.eql([
+          [
+            1,
+            {
+              commitment: 'confirmed',
+              maxSupportedTransactionVersion: 0,
+              transactionDetails: 'accounts',
+            },
+          ],
+        ]);
+        invariant(block !== null);
+        expect(block.transactions[0].transaction.accountKeys[0].pubkey).to.eql(
+          payerKey,
+        );
+      });
+
+      const parsedBlockResult = {
+        ...encodedBlock,
+        rewards: [],
+        transactions: [
+          {
+            meta: parsedTransactionResult.meta,
+            transaction: parsedTransactionResult.transaction,
+            version: parsedTransactionResult.version,
+          },
+        ],
+      };
+
+      it('getBlock returns parsed transactions with jsonParsed encoding', async () => {
+        const {fetchConnection, sentParams} =
+          connectionCapturingParams(parsedBlockResult);
+
+        const block = await fetchConnection.getBlock(1, {
+          encoding: 'jsonParsed',
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'full',
+        });
+
+        expect(sentParams).to.eql([
+          [
+            1,
+            {
+              commitment: 'confirmed',
+              encoding: 'jsonParsed',
+              maxSupportedTransactionVersion: 0,
+              transactionDetails: 'full',
+            },
+          ],
+        ]);
+        invariant(block !== null);
+        const [blockTransaction] = block.transactions;
+        const [payer] = blockTransaction.transaction.message.accountKeys;
+        expect(payer.pubkey.equals(payerKey)).to.be.true;
+        expect(payer.signer).to.be.true;
+        const [instruction] = blockTransaction.transaction.message.instructions;
+        invariant('parsed' in instruction);
+        expect(instruction.program).to.eq('system');
+        expect(blockTransaction.version).to.eq(0);
+        expect(blockTransaction.meta?.fee).to.eq(5000n);
+      });
+
+      it('getParsedBlock requests jsonParsed even when the config carries another encoding', async () => {
+        const {fetchConnection, sentParams} =
+          connectionCapturingParams(parsedBlockResult);
+        const config: GetBlockWithEncodingConfig = {encoding: 'base64'};
+
+        const block = await fetchConnection.getParsedBlock(1, config);
+
+        expect(sentParams).to.eql([
+          [1, {commitment: 'confirmed', encoding: 'jsonParsed'}],
+        ]);
+        expect(
+          block?.transactions[0].transaction.message.accountKeys,
+        ).to.have.length(2);
       });
     });
 
@@ -7306,7 +7585,6 @@ describe('Connection', function () {
           1,
           {
             commitment: 'confirmed',
-            encoding: 'jsonParsed',
             maxSupportedTransactionVersion: 0,
             transactionDetails: 'accounts',
           },

@@ -23,6 +23,7 @@ import {
 
 import type {
   AccountInfoWithSpace,
+  Base64BlockResponse,
   Base64TransactionResponse,
   BlockhashWithExpiryBlockHeight,
   BlockResponse,
@@ -942,6 +943,21 @@ export function mapTypedFullBlockTransaction(
       ),
     },
   };
+}
+
+export function mapTypedEncodedBlockTransaction(
+  transactionResponse: Omit<TypedFullBlockTransactionSource, 'transaction'> &
+    Readonly<{transaction: Base64TransactionResponse['transaction']}>,
+): Base64BlockResponse['transactions'][number] {
+  const version = normalizeTransactionVersion(
+    'version' in transactionResponse ? transactionResponse.version : undefined,
+  );
+
+  return {
+    ...(version != null ? {version} : null),
+    meta: mapTypedFullBlockMeta(transactionResponse.meta),
+    transaction: transactionResponse.transaction,
+  } as Base64BlockResponse['transactions'][number];
 }
 
 export function mapParsedTransaction(
