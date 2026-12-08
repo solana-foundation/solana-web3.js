@@ -171,6 +171,7 @@ async function mockNonceAccountResponse(
   nonceValue: string,
   nonceAuthority: string,
   minContextSlot?: number,
+  {optional}: {optional?: boolean} = {},
 ) {
   const mockNonceAccountData = new Uint8Array(NONCE_ACCOUNT_LENGTH);
   // State starts after 4 version bytes; 1 marks the nonce as initialized.
@@ -185,6 +186,7 @@ async function mockNonceAccountResponse(
       nonceAccountPubkey,
       {commitment: 'confirmed', encoding: 'base64', minContextSlot},
     ],
+    optional,
     value: {
       owner: SystemProgram.programId.toBase58(),
       lamports: BigInt(LAMPORTS_PER_SOL),
@@ -269,8 +271,11 @@ describe('Connection', function () {
     });
 
     afterEach(async () => {
-      await server.stop();
-      await restoreSubscriptions(connection);
+      try {
+        await server.stop();
+      } finally {
+        await restoreSubscriptions(connection);
+      }
     });
   }
 
@@ -3740,6 +3745,7 @@ describe('Connection', function () {
           await mockRpcResponse({
             method: 'getBlockHeight',
             params: [{commitment: 'confirmed'}],
+            optional: true,
             value: lastValidBlockHeight,
           });
 
@@ -3837,6 +3843,7 @@ describe('Connection', function () {
             nonceValue,
             authority.toBase58(),
             0,
+            {optional: true},
           );
 
           const confirmationPromise = connection.confirmTransaction({
@@ -3853,6 +3860,7 @@ describe('Connection', function () {
             nonceValue,
             authority.toBase58(),
             0,
+            {optional: true},
           );
           vi.runAllTimersAsync();
 
@@ -4757,12 +4765,6 @@ describe('Connection', function () {
           signature: badTransactionSignature,
         }),
       ).rejects.toThrow('signature must be base58 encoded');
-
-      await mockRpcResponse({
-        method: 'getSignatureStatuses',
-        params: [[badTransactionSignature]],
-        error: mockErrorResponse,
-      });
 
       await expect(
         connection.getSignatureStatus(badTransactionSignature),
