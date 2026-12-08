@@ -3069,9 +3069,9 @@ describe('Connection', function () {
     expect(simulationError.logs).to.deep.equal(simulationLogs);
     expect(simulationError.transactionError).to.deep.equal({
       logs: simulationLogs,
-      message: simulationLogs[1],
+      message: 'Transaction simulation failed',
     });
-    expect(simulationError.message).to.include(simulationLogs[1]);
+    expect(simulationError.message).to.include('Transaction simulation failed');
     expect(await simulationError.getLogs(failingConnection)).to.deep.equal(
       simulationLogs,
     );
