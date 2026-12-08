@@ -26,8 +26,9 @@ type SubscriptionServer = Readonly<{
 
 async function startSubscriptionServer(
   shouldRejectSubscribe: (request: SubscribeRequest) => boolean = () => false,
+  listenPort = 0,
 ): Promise<SubscriptionServer> {
-  const server = new WebSocketServer({host: '127.0.0.1', port: 0});
+  const server = new WebSocketServer({host: '127.0.0.1', port: listenPort});
   const sockets: WebSocket[] = [];
   const subscribeRequestsBySocket = new Map<WebSocket, number>();
   const serverSubscriptionIdsByMethod = new Map<string, number>();
@@ -112,7 +113,55 @@ async function waitFor(
   }
 }
 
+async function waitForWithoutTimers(
+  predicate: () => boolean,
+  description: string,
+  timeoutMs = 1000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) {
+      throw new Error(`Timed out waiting for ${description}`);
+    }
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+}
+
+async function runIoWithoutTimers(durationMs: number): Promise<void> {
+  const deadline = Date.now() + durationMs;
+  while (Date.now() < deadline) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+}
+
 const FIRST_LOCAL_SERVER_SUBSCRIPTION_ID = 1;
+
+const UNREACHABLE_WS_ENDPOINT = 'ws://127.0.0.1:1';
+
+function countWsErrorLogs(
+  consoleErrorStub: MockInstance<typeof console.error>,
+): number {
+  return consoleErrorStub.mock.calls.filter(
+    ([message]) => typeof message === 'string' && message.includes('ws error:'),
+  ).length;
+}
+
+function subscribeWithReconnectLoopGuard(
+  consoleErrorStub: MockInstance<typeof console.error>,
+  wsEndpoint: string,
+): Readonly<{connection: Connection; listenerId: number}> {
+  const connection = new Connection('http://127.0.0.1:1', {wsEndpoint});
+  const listenerId = connection.onAccountChange(PublicKey.default, () => {});
+  // A reconnect loop that never yields starves every timer, including the
+  // test timeout. Dropping the listener ends the loop so the test fails
+  // instead of hanging the run.
+  consoleErrorStub.mockImplementation(() => {
+    if (countWsErrorLogs(consoleErrorStub) === 10) {
+      void connection.removeAccountChangeListener(listenerId);
+    }
+  });
+  return {connection, listenerId};
+}
 
 function getSubscriptionRegistry(connection: Connection): {
   hasServerSubscription(serverSubscriptionId: number): boolean;
@@ -418,6 +467,139 @@ describe('KitSubscriptionRuntime', () => {
       );
     } finally {
       await connection.removeSlotChangeListener(listenerId);
+    }
+  });
+
+  it('keeps the event loop responsive while the websocket endpoint is unreachable', async () => {
+    const {connection, listenerId} = subscribeWithReconnectLoopGuard(
+      consoleErrorStub,
+      UNREACHABLE_WS_ENDPOINT,
+    );
+    try {
+      await sleep(250);
+
+      expect(countWsErrorLogs(consoleErrorStub)).to.eq(1);
+    } finally {
+      await connection.removeAccountChangeListener(listenerId);
+    }
+  });
+
+  it('backs off reconnects to an unreachable endpoint up to a 30 second cap', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    const {connection, listenerId} = subscribeWithReconnectLoopGuard(
+      consoleErrorStub,
+      UNREACHABLE_WS_ENDPOINT,
+    );
+    try {
+      await waitForWithoutTimers(
+        () => countWsErrorLogs(consoleErrorStub) > 0,
+        'the first connection attempt to fail',
+      );
+      expect(countWsErrorLogs(consoleErrorStub)).to.eq(1);
+
+      const expectedDelaysMs = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000];
+      for (const [index, delayMs] of expectedDelaysMs.entries()) {
+        vi.advanceTimersByTime(delayMs - 1);
+        await runIoWithoutTimers(20);
+        expect(countWsErrorLogs(consoleErrorStub)).to.eq(index + 1);
+        vi.advanceTimersByTime(1);
+        await waitForWithoutTimers(
+          () => countWsErrorLogs(consoleErrorStub) === index + 2,
+          `reconnect attempt ${index + 1} to fail`,
+        );
+      }
+    } finally {
+      await connection.removeAccountChangeListener(listenerId);
+      vi.useRealTimers();
+    }
+  });
+
+  it('shares one pending reconnect across listeners and clears the backoff when the last listener is removed', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    const {connection, listenerId} = subscribeWithReconnectLoopGuard(
+      consoleErrorStub,
+      UNREACHABLE_WS_ENDPOINT,
+    );
+    let nextListenerId: number | undefined;
+    try {
+      await waitForWithoutTimers(
+        () => countWsErrorLogs(consoleErrorStub) > 0,
+        'the first connection attempt to fail',
+      );
+      expect(countWsErrorLogs(consoleErrorStub)).to.eq(1);
+      const timerCountWhileBackingOff = vi.getTimerCount();
+
+      const secondListenerId = connection.onAccountChange(
+        new PublicKey(new Uint8Array(32).fill(1)),
+        () => {},
+      );
+      expect(vi.getTimerCount()).to.eq(timerCountWhileBackingOff);
+
+      await connection.removeAccountChangeListener(secondListenerId);
+      await connection.removeAccountChangeListener(listenerId);
+      expect(vi.getTimerCount()).to.eq(timerCountWhileBackingOff - 1);
+
+      nextListenerId = connection.onAccountChange(PublicKey.default, () => {});
+      await waitForWithoutTimers(
+        () => countWsErrorLogs(consoleErrorStub) === 2,
+        'a connection attempt that skips the backoff',
+      );
+    } finally {
+      if (nextListenerId !== undefined) {
+        await connection.removeAccountChangeListener(nextListenerId);
+      }
+      vi.useRealTimers();
+    }
+  });
+
+  it('resets the reconnect backoff once a connection succeeds', async () => {
+    const offlineServer = await startSubscriptionServer();
+    await offlineServer.close();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    const {connection, listenerId} = subscribeWithReconnectLoopGuard(
+      consoleErrorStub,
+      offlineServer.url,
+    );
+    try {
+      await waitForWithoutTimers(
+        () => countWsErrorLogs(consoleErrorStub) > 0,
+        'the first connection attempt to fail',
+      );
+      expect(countWsErrorLogs(consoleErrorStub)).to.eq(1);
+      vi.advanceTimersByTime(1_000);
+      await waitForWithoutTimers(
+        () => countWsErrorLogs(consoleErrorStub) === 2,
+        'the first reconnect attempt to fail',
+      );
+      server = await startSubscriptionServer(
+        undefined,
+        Number(new URL(offlineServer.url).port),
+      );
+      vi.advanceTimersByTime(2_000);
+      await waitForWithoutTimers(
+        () => totalSubscribeRequests(server!) === 1,
+        'the subscription to reopen',
+      );
+
+      for (const socket of server.sockets) {
+        socket.terminate();
+      }
+      await waitForWithoutTimers(
+        () => countWsErrorLogs(consoleErrorStub) === 3,
+        'the dropped connection to be logged',
+      );
+      vi.advanceTimersByTime(999);
+      await runIoWithoutTimers(20);
+      expect(server.sockets).to.have.lengthOf(1);
+      vi.advanceTimersByTime(1);
+
+      await waitForWithoutTimers(
+        () => server!.sockets.length === 2,
+        'the reconnect after the base delay',
+      );
+    } finally {
+      await connection.removeAccountChangeListener(listenerId);
+      vi.useRealTimers();
     }
   });
 
