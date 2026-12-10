@@ -210,7 +210,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.0))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.2))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/wallet-adapter:
     dependencies:
@@ -265,7 +265,7 @@ importers:
         version: 1.1.1
       jsdom:
         specifier: ^31.0.1
-        version: 31.0.1(@noble/hashes@1.8.0)
+        version: 31.0.1(@noble/hashes@1.8.2)
       playwright:
         specifier: ^1.65.2
         version: 1.65.2
@@ -283,7 +283,7 @@ importers:
         version: 8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1)
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.0))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.2))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/web3.js:
     dependencies:
@@ -291,8 +291,8 @@ importers:
         specifier: ^1.4.2
         version: 1.9.7
       '@noble/hashes':
-        specifier: ^1.4.0
-        version: 1.8.0
+        specifier: ^1.8.2
+        version: 1.8.2
       '@solana-program/address-lookup-table':
         specifier: 'catalog:'
         version: 0.16.0(@solana/kit@8.6.0(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))
@@ -353,7 +353,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.0))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.2))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
       ws:
         specifier: ^8.23.1
         version: 8.23.1(bufferutil@4.0.8)(utf-8-validate@5.0.10)
@@ -371,7 +371,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.0))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.2))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
 
 packages:
 
@@ -869,6 +869,10 @@ packages:
 
   '@noble/hashes@1.8.0':
     resolution: {integrity: sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==}
+    engines: {node: ^14.21.3 || >=16}
+
+  '@noble/hashes@1.8.2':
+    resolution: {integrity: sha512-VikVyIydzTgljeRv24Tm3dC6OlUzV9maz6WNtXgNsXXqSWsLggZ5SiVRjnIOuPIscCxpV/8PszvRW2mpsVgKBA==}
     engines: {node: ^14.21.3 || >=16}
 
   '@oxc-project/types@0.160.0':
@@ -2906,9 +2910,9 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@exodus/bytes@1.16.0(@noble/hashes@1.8.0)':
+  '@exodus/bytes@1.16.0(@noble/hashes@1.8.2)':
     optionalDependencies:
-      '@noble/hashes': 1.8.0
+      '@noble/hashes': 1.8.2
 
   '@gerrit0/mini-shiki@3.23.0':
     dependencies:
@@ -3112,6 +3116,8 @@ snapshots:
       '@noble/hashes': 1.8.0
 
   '@noble/hashes@1.8.0': {}
+
+  '@noble/hashes@1.8.2': {}
 
   '@oxc-project/types@0.160.0': {}
 
@@ -4056,7 +4062,7 @@ snapshots:
       '@vitest/mocker': 5.1.2(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
       playwright: 1.65.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.0))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
+      vitest: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.2))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -4073,7 +4079,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.0))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
+      vitest: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.2))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
       ws: 8.23.1(bufferutil@4.0.8)(utf-8-validate@5.0.10)
     transitivePeerDependencies:
       - bufferutil
@@ -4104,7 +4110,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.0))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
+      vitest: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.2))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
 
   '@vitest/utils@5.1.2':
     dependencies:
@@ -4229,10 +4235,10 @@ snapshots:
 
   csstype@3.2.3: {}
 
-  data-urls@8.0.0(@noble/hashes@1.8.0):
+  data-urls@8.0.0(@noble/hashes@1.8.2):
     dependencies:
       whatwg-mimetype: 5.0.0
-      whatwg-url: 17.3.0(@noble/hashes@1.8.0)
+      whatwg-url: 17.3.0(@noble/hashes@1.8.2)
     transitivePeerDependencies:
       - '@noble/hashes'
 
@@ -4302,9 +4308,9 @@ snapshots:
     dependencies:
       resolve-pkg-maps: 1.0.0
 
-  html-encoding-sniffer@7.0.0(@noble/hashes@1.8.0):
+  html-encoding-sniffer@7.0.0(@noble/hashes@1.8.2):
     dependencies:
-      '@exodus/bytes': 1.16.0(@noble/hashes@1.8.0)
+      '@exodus/bytes': 1.16.0(@noble/hashes@1.8.2)
     transitivePeerDependencies:
       - '@noble/hashes'
 
@@ -4324,14 +4330,14 @@ snapshots:
 
   js-tokens@4.0.0: {}
 
-  jsdom@31.0.1(@noble/hashes@1.8.0):
+  jsdom@31.0.1(@noble/hashes@1.8.2):
     dependencies:
-      '@exodus/bytes': 1.16.0(@noble/hashes@1.8.0)
+      '@exodus/bytes': 1.16.0(@noble/hashes@1.8.2)
       bcp-47: 2.1.2
       bcp-47-match: 2.0.3
-      data-urls: 8.0.0(@noble/hashes@1.8.0)
+      data-urls: 8.0.0(@noble/hashes@1.8.2)
       decimal.js: 10.6.0
-      html-encoding-sniffer: 7.0.0(@noble/hashes@1.8.0)
+      html-encoding-sniffer: 7.0.0(@noble/hashes@1.8.2)
       is-potential-custom-element-name: 1.0.1
       lru-cache: 11.5.3
       parse5: 8.1.1
@@ -4342,7 +4348,7 @@ snapshots:
       w3c-xmlserializer: 6.0.0
       webidl-conversions: 8.0.1
       whatwg-mimetype: 5.0.0
-      whatwg-url: 17.3.0(@noble/hashes@1.8.0)
+      whatwg-url: 17.3.0(@noble/hashes@1.8.2)
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - '@noble/hashes'
@@ -4775,7 +4781,7 @@ snapshots:
       tsx: 4.23.15
       yaml: 2.9.1
 
-  vitest@5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.0))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1)):
+  vitest@5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1(@noble/hashes@1.8.2))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.2(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))
@@ -4795,7 +4801,7 @@ snapshots:
       '@types/node': 26.6.11
       '@vitest/browser-playwright': 5.1.2(bufferutil@4.0.8)(playwright@1.65.2)(utf-8-validate@5.0.10)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(tsx@4.23.15)(yaml@2.9.1))(vitest@5.1.2)
       '@vitest/ui': 5.1.2(vitest@5.1.2)
-      jsdom: 31.0.1(@noble/hashes@1.8.0)
+      jsdom: 31.0.1(@noble/hashes@1.8.2)
     transitivePeerDependencies:
       - msw
 
@@ -4807,9 +4813,9 @@ snapshots:
 
   whatwg-mimetype@5.0.0: {}
 
-  whatwg-url@17.3.0(@noble/hashes@1.8.0):
+  whatwg-url@17.3.0(@noble/hashes@1.8.2):
     dependencies:
-      '@exodus/bytes': 1.16.0(@noble/hashes@1.8.0)
+      '@exodus/bytes': 1.16.0(@noble/hashes@1.8.2)
       tr46: 7.0.0
       webidl-conversions: 8.0.1
     transitivePeerDependencies:
