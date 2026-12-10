@@ -4,6 +4,7 @@
     version=$(node -e '
       (async () => {
         const stableTag = /^v\d+\.\d+\.\d+$/;
+        const linuxAsset = "solana-release-x86_64-unknown-linux-gnu.tar.bz2";
         const headers = process.env.GITHUB_TOKEN
           ? {Authorization: `Bearer ${process.env.GITHUB_TOKEN}`}
           : {};
@@ -15,8 +16,13 @@
           throw new Error(`GitHub releases request failed with status ${response.status}`);
         }
         const version = (await response.json())
-          .map(({draft, prerelease, tag_name}) =>
-            !draft && !prerelease && stableTag.test(tag_name) ? tag_name : null,
+          .map(({assets, draft, prerelease, tag_name}) =>
+            !draft &&
+            !prerelease &&
+            stableTag.test(tag_name) &&
+            assets.some(({name}) => name === linuxAsset)
+              ? tag_name
+              : null,
           )
           .filter(Boolean)
           .sort((left, right) =>
