@@ -150,6 +150,13 @@ To start the test validator and run all of the integration tests in live mode:
 $ pnpm --filter @solana/web3.js run test:live-with-test-validator
 ```
 
+To run them against an embedded [Surfpool](https://github.com/solana-foundation/surfpool) instead, which needs no install, start it in one terminal and run the tests in another:
+
+```shell
+$ node packages/web3.js/scripts/start-surfpool.mjs
+$ pnpm --filter @solana/web3.js run test:live:surfpool
+```
+
 Other useful development commands:
 
 - `pnpm test:typecheck` runs the TypeScript typechecker without emitting files.

@@ -4,6 +4,12 @@
  */
 export const isLive = !['', '0', 'false'].includes(process.env.TEST_LIVE ?? '');
 
+/**
+ * Whether the live validator is Surfpool (`TEST_LIVE=surfpool`). Tests skip
+ * assertions where Surfpool's RPC behavior diverges from Agave's.
+ */
+export const isSurfpool = process.env.TEST_LIVE === 'surfpool';
+
 export const MOCK_PORT = 9999;
 
 /**

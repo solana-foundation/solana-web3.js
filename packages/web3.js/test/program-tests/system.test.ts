@@ -19,7 +19,7 @@ import {
 import {NONCE_ACCOUNT_LENGTH} from '../../src/nonce-account';
 import {sleep} from '../../src/utils/sleep';
 import {helpers} from '../mocks/rpc-http';
-import {isLive, url} from '../url';
+import {isLive, isSurfpool, url} from '../url';
 
 describe('SystemProgram', function () {
   it('createAccount', async () => {
@@ -338,146 +338,152 @@ describe('SystemProgram', function () {
   });
 
   if (isLive) {
-    it('live Nonce actions', {timeout: 10 * 1000}, async () => {
-      const connection = new Connection(url, 'confirmed');
-      const nonceAccount = await Keypair.generate();
-      const from = await Keypair.generate();
-      await helpers.airdrop({
-        connection,
-        address: from.publicKey,
-        amount: 2 * LAMPORTS_PER_SOL,
-      });
+    it.skipIf(isSurfpool)(
+      'live Nonce actions',
+      {timeout: 10 * 1000},
+      async () => {
+        const connection = new Connection(url, 'confirmed');
+        const nonceAccount = await Keypair.generate();
+        const from = await Keypair.generate();
+        await helpers.airdrop({
+          connection,
+          address: from.publicKey,
+          amount: 2 * LAMPORTS_PER_SOL,
+        });
 
-      const to = await Keypair.generate();
-      const newAuthority = await Keypair.generate();
-      await helpers.airdrop({
-        connection,
-        address: newAuthority.publicKey,
-        amount: LAMPORTS_PER_SOL,
-      });
+        const to = await Keypair.generate();
+        const newAuthority = await Keypair.generate();
+        await helpers.airdrop({
+          connection,
+          address: newAuthority.publicKey,
+          amount: LAMPORTS_PER_SOL,
+        });
 
-      const minimumAmount =
-        await connection.getMinimumBalanceForRentExemption(
-          NONCE_ACCOUNT_LENGTH,
+        const minimumAmount =
+          await connection.getMinimumBalanceForRentExemption(
+            NONCE_ACCOUNT_LENGTH,
+          );
+
+        const createNonceAccount = new Transaction().add(
+          SystemProgram.createNonceAccount({
+            fromPubkey: from.publicKey,
+            noncePubkey: nonceAccount.publicKey,
+            authorizedPubkey: from.publicKey,
+            lamports: Number(minimumAmount),
+          }),
         );
+        await sendAndConfirmTransaction(
+          connection,
+          createNonceAccount,
+          [from, nonceAccount],
+          {preflightCommitment: 'confirmed'},
+        );
+        const nonceBalance = await connection.getBalance(
+          nonceAccount.publicKey,
+        );
+        expect(nonceBalance).to.eq(minimumAmount);
 
-      const createNonceAccount = new Transaction().add(
-        SystemProgram.createNonceAccount({
-          fromPubkey: from.publicKey,
-          noncePubkey: nonceAccount.publicKey,
-          authorizedPubkey: from.publicKey,
-          lamports: Number(minimumAmount),
-        }),
-      );
-      await sendAndConfirmTransaction(
-        connection,
-        createNonceAccount,
-        [from, nonceAccount],
-        {preflightCommitment: 'confirmed'},
-      );
-      const nonceBalance = await connection.getBalance(nonceAccount.publicKey);
-      expect(nonceBalance).to.eq(minimumAmount);
+        const nonceQuery1 = await connection.getNonce(nonceAccount.publicKey);
+        if (nonceQuery1 === null) {
+          expect(nonceQuery1).not.to.be.null;
+          return;
+        }
 
-      const nonceQuery1 = await connection.getNonce(nonceAccount.publicKey);
-      if (nonceQuery1 === null) {
-        expect(nonceQuery1).not.to.be.null;
-        return;
-      }
+        const nonceQuery2 = await connection.getNonce(nonceAccount.publicKey);
+        if (nonceQuery2 === null) {
+          expect(nonceQuery2).not.to.be.null;
+          return;
+        }
 
-      const nonceQuery2 = await connection.getNonce(nonceAccount.publicKey);
-      if (nonceQuery2 === null) {
-        expect(nonceQuery2).not.to.be.null;
-        return;
-      }
+        expect(nonceQuery1.nonce).to.eq(nonceQuery2.nonce);
 
-      expect(nonceQuery1.nonce).to.eq(nonceQuery2.nonce);
+        // Wait for blockhash to advance
+        await sleep(500);
 
-      // Wait for blockhash to advance
-      await sleep(500);
-
-      const advanceNonce = new Transaction().add(
-        SystemProgram.nonceAdvance({
-          noncePubkey: nonceAccount.publicKey,
-          authorizedPubkey: from.publicKey,
-        }),
-      );
-      await sendAndConfirmTransaction(connection, advanceNonce, [from], {
-        preflightCommitment: 'confirmed',
-      });
-      const nonceQuery3 = await connection.getNonce(nonceAccount.publicKey);
-      if (nonceQuery3 === null) {
-        expect(nonceQuery3).not.to.be.null;
-        return;
-      }
-      expect(nonceQuery1.nonce).not.to.eq(nonceQuery3.nonce);
-      const nonce = nonceQuery3.nonce;
-
-      // Wait for blockhash to advance
-      await sleep(500);
-
-      const authorizeNonce = new Transaction().add(
-        SystemProgram.nonceAuthorize({
-          noncePubkey: nonceAccount.publicKey,
-          authorizedPubkey: from.publicKey,
-          newAuthorizedPubkey: newAuthority.publicKey,
-        }),
-      );
-      await sendAndConfirmTransaction(connection, authorizeNonce, [from], {
-        preflightCommitment: 'confirmed',
-      });
-
-      const transfer = new Transaction().add(
-        SystemProgram.transfer({
-          fromPubkey: from.publicKey,
-          toPubkey: to.publicKey,
-          lamports: minimumAmount,
-        }),
-      );
-      transfer.nonceInfo = {
-        nonce,
-        nonceInstruction: SystemProgram.nonceAdvance({
-          noncePubkey: nonceAccount.publicKey,
-          authorizedPubkey: newAuthority.publicKey,
-        }),
-      };
-
-      await sendAndConfirmTransaction(
-        connection,
-        transfer,
-        [from, newAuthority],
-        {
+        const advanceNonce = new Transaction().add(
+          SystemProgram.nonceAdvance({
+            noncePubkey: nonceAccount.publicKey,
+            authorizedPubkey: from.publicKey,
+          }),
+        );
+        await sendAndConfirmTransaction(connection, advanceNonce, [from], {
           preflightCommitment: 'confirmed',
-        },
-      );
-      const toBalance = await connection.getBalance(to.publicKey);
-      expect(toBalance).to.eq(minimumAmount);
+        });
+        const nonceQuery3 = await connection.getNonce(nonceAccount.publicKey);
+        if (nonceQuery3 === null) {
+          expect(nonceQuery3).not.to.be.null;
+          return;
+        }
+        expect(nonceQuery1.nonce).not.to.eq(nonceQuery3.nonce);
+        const nonce = nonceQuery3.nonce;
 
-      // Wait for blockhash to advance
-      await sleep(500);
+        // Wait for blockhash to advance
+        await sleep(500);
 
-      const withdrawAccount = await Keypair.generate();
-      const withdrawNonce = new Transaction().add(
-        SystemProgram.nonceWithdraw({
-          noncePubkey: nonceAccount.publicKey,
-          authorizedPubkey: newAuthority.publicKey,
-          lamports: Number(minimumAmount),
-          toPubkey: withdrawAccount.publicKey,
-        }),
-      );
-      await sendAndConfirmTransaction(
-        connection,
-        withdrawNonce,
-        [newAuthority],
-        {
+        const authorizeNonce = new Transaction().add(
+          SystemProgram.nonceAuthorize({
+            noncePubkey: nonceAccount.publicKey,
+            authorizedPubkey: from.publicKey,
+            newAuthorizedPubkey: newAuthority.publicKey,
+          }),
+        );
+        await sendAndConfirmTransaction(connection, authorizeNonce, [from], {
           preflightCommitment: 'confirmed',
-        },
-      );
-      expect(await connection.getBalance(nonceAccount.publicKey)).to.eq(0n);
-      const withdrawBalance = await connection.getBalance(
-        withdrawAccount.publicKey,
-      );
-      expect(withdrawBalance).to.eq(minimumAmount);
-    });
+        });
+
+        const transfer = new Transaction().add(
+          SystemProgram.transfer({
+            fromPubkey: from.publicKey,
+            toPubkey: to.publicKey,
+            lamports: minimumAmount,
+          }),
+        );
+        transfer.nonceInfo = {
+          nonce,
+          nonceInstruction: SystemProgram.nonceAdvance({
+            noncePubkey: nonceAccount.publicKey,
+            authorizedPubkey: newAuthority.publicKey,
+          }),
+        };
+
+        await sendAndConfirmTransaction(
+          connection,
+          transfer,
+          [from, newAuthority],
+          {
+            preflightCommitment: 'confirmed',
+          },
+        );
+        const toBalance = await connection.getBalance(to.publicKey);
+        expect(toBalance).to.eq(minimumAmount);
+
+        // Wait for blockhash to advance
+        await sleep(500);
+
+        const withdrawAccount = await Keypair.generate();
+        const withdrawNonce = new Transaction().add(
+          SystemProgram.nonceWithdraw({
+            noncePubkey: nonceAccount.publicKey,
+            authorizedPubkey: newAuthority.publicKey,
+            lamports: Number(minimumAmount),
+            toPubkey: withdrawAccount.publicKey,
+          }),
+        );
+        await sendAndConfirmTransaction(
+          connection,
+          withdrawNonce,
+          [newAuthority],
+          {
+            preflightCommitment: 'confirmed',
+          },
+        );
+        expect(await connection.getBalance(nonceAccount.publicKey)).to.eq(0n);
+        const withdrawBalance = await connection.getBalance(
+          withdrawAccount.publicKey,
+        );
+        expect(withdrawBalance).to.eq(minimumAmount);
+      },
+    );
 
     it('live withSeed actions', {timeout: 10 * 1000}, async () => {
       const connection = new Connection(url, 'confirmed');
