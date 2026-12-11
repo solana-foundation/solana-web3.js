@@ -37,10 +37,7 @@ await connection.confirmTransaction({
 
 // createLookupTable requires a slot recorded in the SlotHashes sysvar; its
 // newest entry is the most recent one a new transaction can reference.
-const slotHashes = await connection.getAccountInfo(
-  SYSVAR_SLOT_HASHES_PUBKEY,
-  'processed',
-);
+const slotHashes = await connection.getAccountInfo(SYSVAR_SLOT_HASHES_PUBKEY);
 assert.ok(slotHashes);
 const recentSlot = new DataView(
   slotHashes.data.buffer,
