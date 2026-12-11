@@ -295,12 +295,61 @@ describe('Kit response adapters', () => {
     expect(result.meta).to.not.have.any.keys(
       'postTokenBalances',
       'preTokenBalances',
+      'loadedAccountsDataSize',
       'returnData',
       'rewards',
     );
     expect(result.transaction.message.instructions[0]).to.not.have.property(
       'stackHeight',
     );
+  });
+  it('should preserve loadedAccountsDataSize on transaction metadata', () => {
+    const meta = {...createMeta(), loadedAccountsDataSize: 4096};
+    const header = {
+      numReadonlySignedAccounts: 0,
+      numReadonlyUnsignedAccounts: 0,
+      numRequiredSignatures: 1,
+    };
+    const response = {
+      blockTime: null,
+      meta,
+      slot: 1n,
+      transaction: {
+        message: {
+          accountKeys: [ADDRESS],
+          header,
+          instructions: [],
+          recentBlockhash: ADDRESS,
+        },
+        signatures: [ADDRESS],
+      },
+    } as unknown as Parameters<typeof mapTypedTransactionResponse>[0];
+    const parsedResponse = {
+      blockTime: null,
+      meta,
+      slot: 1n,
+      transaction: {
+        message: {
+          accountKeys: [
+            {
+              pubkey: ADDRESS,
+              signer: true,
+              source: 'transaction',
+              writable: true,
+            },
+          ],
+          instructions: [],
+          recentBlockhash: ADDRESS,
+        },
+        signatures: [ADDRESS],
+      },
+    } as unknown as Parameters<typeof mapTypedParsedTransactionResponse>[0];
+
+    const result = mapTypedTransactionResponse(response);
+    const parsedResult = mapTypedParsedTransactionResponse(parsedResponse);
+
+    expect(result.meta?.loadedAccountsDataSize).to.equal(4096);
+    expect(parsedResult.meta?.loadedAccountsDataSize).to.equal(4096);
   });
   it('should preserve the SIMD-0291 commissionBps field on block rewards', () => {
     const block = {

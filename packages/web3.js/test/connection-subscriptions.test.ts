@@ -1070,6 +1070,7 @@ describe('Subscriptions', () => {
                       3712711991, 5765419239, 1169280, 143487360, 1,
                     ],
                     preTokenBalances: [],
+                    loadedAccountsDataSize: 65536,
                     rewards: null,
                     status: {Ok: null},
                   },
@@ -1159,6 +1160,7 @@ describe('Subscriptions', () => {
             transactions: Array<{
               meta: {
                 fee: bigint;
+                loadedAccountsDataSize?: number;
                 loadedAddresses?: {readonly: string[]; writable: string[]};
                 postBalances: bigint[];
                 preBalances: bigint[];
@@ -1188,6 +1190,9 @@ describe('Subscriptions', () => {
 
       expect(result.block.transactions[0].meta).to.not.be.null;
       expect(result.block.transactions[0].meta?.fee).to.eq(5000n);
+      expect(result.block.transactions[0].meta?.loadedAccountsDataSize).to.eq(
+        65536,
+      );
       expect(result.block.transactions[0].meta?.preBalances).to.eql([
         3712711991n,
         5765419239n,
