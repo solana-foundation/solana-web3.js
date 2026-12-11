@@ -8,6 +8,7 @@ import {
   LAMPORTS_PER_SOL,
   sendAndConfirmTransaction,
   SystemProgram,
+  SYSVAR_SLOT_HASHES_PUBKEY,
   Transaction,
   TransactionMessage,
   VersionedTransaction,
@@ -34,7 +35,17 @@ await connection.confirmTransaction({
   ...airdropBlockhash,
 });
 
-const recentSlot = await connection.getSlot('finalized');
+// createLookupTable requires a slot recorded in the SlotHashes sysvar; its
+// newest entry is the most recent one a new transaction can reference.
+const slotHashes = await connection.getAccountInfo(
+  SYSVAR_SLOT_HASHES_PUBKEY,
+  'processed',
+);
+assert.ok(slotHashes);
+const recentSlot = new DataView(
+  slotHashes.data.buffer,
+  slotHashes.data.byteOffset,
+).getBigUint64(8, true);
 const [createInstruction, lookupTableAddress] =
   await AddressLookupTableProgram.createLookupTable({
     authority: payer.publicKey,
