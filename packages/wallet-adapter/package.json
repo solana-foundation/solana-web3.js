@@ -83,7 +83,7 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "typescript": "catalog:",
-    "vite": "^8.4.1",
+    "vite": "^8.4.2",
     "vitest": "catalog:"
   },
   "publishConfig": {
