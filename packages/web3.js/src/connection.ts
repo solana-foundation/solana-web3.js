@@ -2710,6 +2710,7 @@ export type GetMultipleAccountsConfig = {
   dataSlice?: DataSlice;
 };
 
+/** @inline */
 type TokenAccountsConfig = {
   /** Optional commitment level */
   commitment?: Commitment;
@@ -2739,6 +2740,7 @@ export type GetParsedTokenAccountsByOwnerConfig = {
 /** Configuration object for `getTokenAccountsByDelegate` */
 export type GetTokenAccountsByDelegateConfig = TokenAccountsConfig;
 
+/** @inline */
 type JsonParsedTokenAccountsConfig = GetParsedTokenAccountsByOwnerConfig & {
   /** Return account data parsed by the RPC as {@link ParsedAccountData} */
   encoding: 'jsonParsed';
@@ -2746,6 +2748,7 @@ type JsonParsedTokenAccountsConfig = GetParsedTokenAccountsByOwnerConfig & {
   dataSlice?: never;
 };
 
+/** @inline */
 type TokenAccountsWithEncodingConfig =
   | TokenAccountsConfig
   | JsonParsedTokenAccountsConfig;
@@ -2758,6 +2761,7 @@ export type GetTokenAccountsByOwnerWithEncodingConfig =
 export type GetTokenAccountsByDelegateWithEncodingConfig =
   TokenAccountsWithEncodingConfig;
 
+/** @inline */
 type ParsedTokenAccountsResponse = Array<{
   pubkey: PublicKey;
   account: AccountInfoWithSpace<ParsedAccountData>;
