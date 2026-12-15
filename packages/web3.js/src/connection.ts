@@ -2783,6 +2783,19 @@ export type GetTokenAccountsByDelegateConfig = {
 };
 
 /**
+ * Configuration object for `getTokenAccountsByDelegate`, including how
+ * account data is encoded in the response
+ */
+export type GetTokenAccountsByDelegateWithEncodingConfig =
+  | GetTokenAccountsByDelegateConfig
+  | (Omit<GetTokenAccountsByDelegateConfig, 'dataSlice' | 'encoding'> & {
+      /** Return account data parsed by the RPC as {@link ParsedAccountData} */
+      encoding: 'jsonParsed';
+      /** Data slicing is not supported with `jsonParsed` */
+      dataSlice?: never;
+    });
+
+/**
  * Configuration object for `getTransactionCount`
  */
 export type GetTransactionCountConfig = {
@@ -3409,15 +3422,68 @@ export class Connection
   }
 
   /**
+   * Fetch all the token accounts delegated to the specified account, with
+   * their data parsed by the RPC
+   */
+  async getTokenAccountsByDelegate(
+    delegateAddress: PublicKey,
+    filter: TokenAccountsFilter,
+    commitmentOrConfig: GetTokenAccountsByDelegateWithEncodingConfig & {
+      encoding: 'jsonParsed';
+    },
+  ): Promise<
+    RpcResponseAndContext<
+      Array<{
+        pubkey: PublicKey;
+        account: AccountInfoWithSpace<ParsedAccountData>;
+      }>
+    >
+  >;
+
+  /**
    * Fetch all the token accounts delegated to the specified account
-   *
-   * @return {Promise<RpcResponseAndContext<GetProgramAccountsResponse>}
    */
   async getTokenAccountsByDelegate(
     delegateAddress: PublicKey,
     filter: TokenAccountsFilter,
     commitmentOrConfig?: Commitment | GetTokenAccountsByDelegateConfig,
-  ): Promise<RpcResponseAndContext<GetProgramAccountsResponse>> {
+  ): Promise<RpcResponseAndContext<GetProgramAccountsResponse>>;
+
+  /**
+   * Fetch all the token accounts delegated to the specified account. The
+   * shape of the account data depends on the `encoding` of the config.
+   */
+  async getTokenAccountsByDelegate(
+    delegateAddress: PublicKey,
+    filter: TokenAccountsFilter,
+    commitmentOrConfig?:
+      | Commitment
+      | GetTokenAccountsByDelegateWithEncodingConfig,
+  ): Promise<
+    RpcResponseAndContext<
+      | GetProgramAccountsResponse
+      | Array<{
+          pubkey: PublicKey;
+          account: AccountInfoWithSpace<ParsedAccountData>;
+        }>
+    >
+  >;
+
+  async getTokenAccountsByDelegate(
+    delegateAddress: PublicKey,
+    filter: TokenAccountsFilter,
+    commitmentOrConfig?:
+      | Commitment
+      | GetTokenAccountsByDelegateWithEncodingConfig,
+  ): Promise<
+    RpcResponseAndContext<
+      | GetProgramAccountsResponse
+      | Array<{
+          pubkey: PublicKey;
+          account: AccountInfoWithSpace<ParsedAccountData>;
+        }>
+    >
+  > {
     const {commitment, config} =
       extractCommitmentFromConfig(commitmentOrConfig);
     const typedFilter = getTokenAccountsRpcFilter(filter);
@@ -3428,6 +3494,24 @@ export class Connection
     );
 
     try {
+      if (config?.encoding === 'jsonParsed') {
+        const response = await this._typedRpc
+          .getTokenAccountsByDelegate(delegateAddress.toBase58(), typedFilter, {
+            commitment: rpcCommitment,
+            encoding: 'jsonParsed',
+            minContextSlot,
+          })
+          .send();
+
+        return {
+          context: response.context,
+          value: mapKeyedParsedAccountInfos(
+            response.value,
+            'Expected delegated token account rentEpoch',
+          ),
+        };
+      }
+
       const response = await this._typedRpc
         .getTokenAccountsByDelegate(delegateAddress.toBase58(), typedFilter, {
           commitment: rpcCommitment,
