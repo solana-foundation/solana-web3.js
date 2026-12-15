@@ -2022,75 +2022,79 @@ describe('Connection', function () {
     }
   });
 
-  it('get token accounts by delegate with jsonParsed encoding', async () => {
-    if (mockServer) {
-      const delegate = (await Keypair.generate()).publicKey;
-      const tokenAccount = (await Keypair.generate()).publicKey;
-      const parsed = {
-        info: {
-          delegate: delegate.toBase58(),
-          delegatedAmount: {
-            amount: '100',
-            decimals: 2,
-            uiAmount: 1,
-            uiAmountString: '1',
-          },
-          isNative: false,
-          state: 'initialized',
-        },
-        type: 'account',
-      };
-
-      await mockRpcResponse({
-        method: 'getTokenAccountsByDelegate',
-        params: [
-          delegate.toBase58(),
-          {programId: TOKEN_PROGRAM_ID.toBase58()},
-          {commitment: 'confirmed', encoding: 'jsonParsed'},
-        ],
-        value: [
-          {
-            pubkey: tokenAccount.toBase58(),
-            account: {
-              executable: false,
-              owner: TOKEN_PROGRAM_ID.toBase58(),
-              lamports: 2039280,
-              data: {parsed, program: 'spl-token', space: 165},
-              rentEpoch: 4,
-              space: 165,
+  it.each(['getTokenAccountsByDelegate', 'getTokenAccountsByOwner'] as const)(
+    '%s with jsonParsed encoding',
+    async method => {
+      if (mockServer) {
+        const address = (await Keypair.generate()).publicKey;
+        const tokenAccount = (await Keypair.generate()).publicKey;
+        const parsed = {
+          info: {
+            [method === 'getTokenAccountsByDelegate' ? 'delegate' : 'owner']:
+              address.toBase58(),
+            delegatedAmount: {
+              amount: '100',
+              decimals: 2,
+              uiAmount: 1,
+              uiAmountString: '1',
             },
+            isNative: false,
+            state: 'initialized',
           },
-        ],
-        withContext: true,
-      });
+          type: 'account',
+        };
 
-      const tokenAccounts = await connection.getTokenAccountsByDelegate(
-        delegate,
-        {programId: TOKEN_PROGRAM_ID},
-        {commitment: 'confirmed', encoding: 'jsonParsed'},
-      );
+        await mockRpcResponse({
+          method,
+          params: [
+            address.toBase58(),
+            {programId: TOKEN_PROGRAM_ID.toBase58()},
+            {commitment: 'confirmed', encoding: 'jsonParsed'},
+          ],
+          value: [
+            {
+              pubkey: tokenAccount.toBase58(),
+              account: {
+                executable: false,
+                owner: TOKEN_PROGRAM_ID.toBase58(),
+                lamports: 2039280,
+                data: {parsed, program: 'spl-token', space: 165},
+                rentEpoch: 4,
+                space: 165,
+              },
+            },
+          ],
+          withContext: true,
+        });
 
-      expect(tokenAccounts.context.slot).to.eq(11n);
-      expect(tokenAccounts.value).to.have.length(1);
-      const [{pubkey, account}] = tokenAccounts.value;
-      expect(pubkey).to.eql(tokenAccount);
-      expect(account.owner).to.eql(TOKEN_PROGRAM_ID);
-      expect(account.lamports).to.eq(2039280n);
-      expect(account.space).to.eq(165n);
-      expect(account.data.program).to.eq('spl-token');
-      expect(account.data.parsed).to.deep.equal(parsed);
-      expect(account.data.space).to.eq(165n);
-    } else {
-      const tokenAccounts = await connection.getTokenAccountsByDelegate(
-        getUniqueAddress(),
-        {programId: TOKEN_PROGRAM_ID},
-        {commitment: 'confirmed', encoding: 'jsonParsed'},
-      );
+        const tokenAccounts = await connection[method](
+          address,
+          {programId: TOKEN_PROGRAM_ID},
+          {commitment: 'confirmed', encoding: 'jsonParsed'},
+        );
 
-      expect(typeof tokenAccounts.context.slot).to.eq('bigint');
-      expect(tokenAccounts.value).to.eql([]);
-    }
-  });
+        expect(tokenAccounts.context.slot).to.eq(11n);
+        expect(tokenAccounts.value).to.have.length(1);
+        const [{pubkey, account}] = tokenAccounts.value;
+        expect(pubkey).to.eql(tokenAccount);
+        expect(account.owner).to.eql(TOKEN_PROGRAM_ID);
+        expect(account.lamports).to.eq(2039280n);
+        expect(account.space).to.eq(165n);
+        expect(account.data.program).to.eq('spl-token');
+        expect(account.data.parsed).to.deep.equal(parsed);
+        expect(account.data.space).to.eq(165n);
+      } else {
+        const tokenAccounts = await connection[method](
+          getUniqueAddress(),
+          {programId: TOKEN_PROGRAM_ID},
+          {commitment: 'confirmed', encoding: 'jsonParsed'},
+        );
+
+        expect(typeof tokenAccounts.context.slot).to.eq('bigint');
+        expect(tokenAccounts.value).to.eql([]);
+      }
+    },
+  );
 
   it('get balance', async () => {
     const account = await Keypair.generate();
