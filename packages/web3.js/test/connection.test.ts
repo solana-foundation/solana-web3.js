@@ -3331,6 +3331,43 @@ describe('Connection', function () {
       });
 
       describe('block height strategy', () => {
+        it('rejects with the last RPC error after ten consecutive block height failures', async () => {
+          const signature =
+            'w2Zeq8YkpyB463DttvfzARD7k9ZxGEwbsEw4boEK7jDp3pfoxZbTdLFSsEPhzXhpCcjGi2kHtHFobgX49MMhbWt';
+          await teardownSubscriptions(connection);
+          let polls = 0;
+          const fetch = vi.fn().mockImplementation((_url, requestInfo) => {
+            expect(JSON.parse(requestInfo.body).method).to.equal(
+              'getBlockHeight',
+            );
+            polls++;
+            // A successful poll at the last valid height resets the failure count.
+            if (polls === 10) {
+              return Response.json({jsonrpc: '2.0', id: '', result: 1});
+            }
+            return new Response(null, {status: polls === 20 ? 401 : 503});
+          });
+          connection = stubSubscriptions(url, {fetch});
+          mockRpcMessage({
+            method: 'signatureSubscribe',
+            params: [signature, {commitment: 'confirmed'}],
+            result: createSignatureStatusRpcResult(null),
+            subscriptionEstablishmentPromise: new Promise(() => {}),
+          });
+
+          const confirmation = connection.confirmTransaction({
+            signature,
+            blockhash: SAMPLE_BLOCKHASH,
+            lastValidBlockHeight: 1,
+          });
+          const rejection = expect(confirmation).rejects.toMatchObject({
+            context: {statusCode: 401},
+          });
+          await vi.advanceTimersByTimeAsync(21_000);
+          expect(fetch).toHaveBeenCalledTimes(20);
+          await rejection;
+        });
+
         it('rejects if called with an already-aborted `abortSignal`', async () => {
           const mockSignature =
             'w2Zeq8YkpyB463DttvfzARD7k9ZxGEwbsEw4boEK7jDp3pfoxZbTdLFSsEPhzXhpCcjGi2kHtHFobgX49MMhbWt';

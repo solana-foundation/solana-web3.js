@@ -3882,6 +3882,10 @@ export class Connection
     }
   }
 
+  /**
+   * With a blockheight strategy, ten consecutive failed block height polls
+   * reject confirmation with the last RPC error. The transaction may still land.
+   */
   confirmTransaction(
     strategy: TransactionConfirmationStrategy,
     commitment?: Commitment,
@@ -4119,47 +4123,28 @@ export class Connection
       'lastValidBlockHeight',
     );
     const cancellationPromise = this.getCancellationPromise(abortSignal);
-    const cancellationSentinel = Symbol('blockheight-cancelled');
-    const expiryPromise = new Promise<{
-      __type: TransactionStatus.BLOCKHEIGHT_EXCEEDED;
-    }>(resolve => {
-      const checkBlockHeight = async (): Promise<bigint> => {
+    const expiryPromise = (async () => {
+      const maxConsecutiveFailures = 10;
+      let consecutiveFailures = 0;
+      while (!done) {
         try {
           const blockHeight = await this._typedRpc
             .getBlockHeight({commitment})
             .send(abortSignal == null ? undefined : {abortSignal});
-          return blockHeight;
-        } catch {
-          return -1n;
+          consecutiveFailures = 0;
+          if (blockHeight > lastValidBlockHeightBigInt) {
+            return {__type: TransactionStatus.BLOCKHEIGHT_EXCEEDED} as const;
+          }
+        } catch (error) {
+          if (++consecutiveFailures >= maxConsecutiveFailures) {
+            throw error;
+          }
         }
-      };
-      (async () => {
-        let currentBlockHeight = await Promise.race<
-          bigint | typeof cancellationSentinel
-        >([
-          checkBlockHeight(),
-          cancellationPromise.catch(() => cancellationSentinel),
-        ]);
-        if (done || currentBlockHeight === cancellationSentinel) return;
-        while (currentBlockHeight <= lastValidBlockHeightBigInt) {
-          const sleepResult = await Promise.race<
-            void | typeof cancellationSentinel
-          >([
-            sleep(1000),
-            cancellationPromise.catch(() => cancellationSentinel),
-          ]);
-          if (done || sleepResult === cancellationSentinel) return;
-          currentBlockHeight = await Promise.race<
-            bigint | typeof cancellationSentinel
-          >([
-            checkBlockHeight(),
-            cancellationPromise.catch(() => cancellationSentinel),
-          ]);
-          if (done || currentBlockHeight === cancellationSentinel) return;
-        }
-        resolve({__type: TransactionStatus.BLOCKHEIGHT_EXCEEDED});
-      })();
-    });
+        if (!done) await sleep(1000);
+      }
+      // The confirmation or cancellation has already settled the race.
+      return undefined;
+    })();
     const {abortConfirmation, confirmationPromise} =
       this.getTransactionConfirmationPromise({commitment, signature});
     let result: RpcResponseAndContext<SignatureResult>;
@@ -4169,7 +4154,7 @@ export class Connection
         confirmationPromise,
         expiryPromise,
       ]);
-      if (outcome.__type === TransactionStatus.PROCESSED) {
+      if (outcome?.__type === TransactionStatus.PROCESSED) {
         result = outcome.response;
       } else {
         // Double check that the transaction is indeed unconfirmed.
