@@ -56,6 +56,7 @@ These notes summarize the user-facing changes that landed since 1.98.4.
 - `getParsedTransaction` and `getParsedTransactions` are deprecated. Call `getTransaction` or `getTransactions` with `encoding: 'jsonParsed'` instead.
 - `getBlock` accepts an `encoding` of `'json'` (default, `VersionedBlockResponse`), `'jsonParsed'` (`ParsedBlockResponse`), or `'base64'` (a `Base64BlockResponse` whose transactions carry the encoded wire transaction with mapped meta) when `transactionDetails` is omitted or `'full'`. The new `GetBlockWithEncodingConfig` type describes the full config.
 - `getParsedBlock` is deprecated. Call `getBlock` with `encoding: 'jsonParsed'` instead. In `accounts` mode it no longer sends `encoding: 'jsonParsed'`, which Agave ignores in that mode, and its errors now read `failed to get confirmed block`.
+- `simulateTransaction` accepts `base64+zstd` and `jsonParsed` for `accounts.encoding` and forwards the requested encoding to the RPC. With `jsonParsed`, returned `accounts` data is `ParsedAccountData` when the RPC can parse the account and a base64 data tuple otherwise.
 - Many RPC arrays and nested collections are now readonly, so code that mutates in place may need to spread or clone first.
 
 ### Addresses, transactions, and signing
