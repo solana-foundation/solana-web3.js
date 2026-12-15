@@ -11059,22 +11059,21 @@ describe('Connection', function () {
       });
 
       it('logs notification', async () => {
-        let subscriptionId: number | undefined;
         const owner = await Keypair.generate();
+        const {promise: logPromise, resolve} =
+          Promise.withResolvers<[Logs, Context]>();
+        const subscriptionId = connection.onLogs(
+          owner.publicKey,
+          (logs, ctx) => {
+            if (!logs.err) {
+              resolve([logs, ctx]);
+            }
+          },
+          'processed',
+        );
         try {
-          const logPromise = new Promise<[Logs, Context]>(resolve => {
-            subscriptionId = connection.onLogs(
-              owner.publicKey,
-              (logs, ctx) => {
-                if (!logs.err) {
-                  resolve([logs, ctx]);
-                }
-              },
-              'processed',
-            );
-          });
-
-          // Execute a transaction so that we can pickup its logs.
+          // The airdrop can land before the validator registers the listener.
+          await connection.awaitSubscriptionReady(subscriptionId);
           await connection.requestAirdrop(owner.publicKey, LAMPORTS_PER_SOL);
 
           const [logsRes, ctx] = await logPromise;
@@ -11087,9 +11086,7 @@ describe('Connection', function () {
             'Program 11111111111111111111111111111111 success',
           );
         } finally {
-          if (subscriptionId != null) {
-            await connection.removeOnLogsListener(subscriptionId);
-          }
+          await connection.removeOnLogsListener(subscriptionId);
         }
       });
     });
