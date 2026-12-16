@@ -278,6 +278,7 @@ export type {
   SlotUpdateCallback,
   VoteCallback,
 } from './kit-adapters/subscription-types';
+export type {ClientSubscriptionId} from './rpc-subscriptions/registry';
 
 /**
  * Extra contextual information for RPC responses
