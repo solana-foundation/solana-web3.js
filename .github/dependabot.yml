@@ -19,19 +19,26 @@ updates:
       prefix: chore
       include: scope
     groups:
+      # Keep each Noble update in its own PR for cryptographic review.
       security:
         applies-to: security-updates
         patterns:
           - '*'
+        exclude-patterns:
+          - '@noble/*'
       solana:
         patterns:
           - '@solana/*'
           - '@solana-program/*'
       minor-and-patch:
+        exclude-patterns:
+          - '@noble/*'
         update-types:
           - minor
           - patch
       major:
+        exclude-patterns:
+          - '@noble/*'
         update-types:
           - major
   - package-ecosystem: github-actions
