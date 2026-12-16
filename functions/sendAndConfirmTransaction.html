@@ -18,6 +18,11 @@
 <div class="tsd-comment tsd-typography"><p>Sign, send and confirm a transaction.</p>
 <p>If <code>commitment</code> option is not specified, falls back to the connection's
 commitment, then to 'finalized'.</p>
+<p>When confirming by block height or durable nonce, confirmation can stay
+pending indefinitely while expiry polls keep failing and no signature
+notification arrives. Pass <code>options.abortSignal</code> to bound the wait. Aborting
+does not cancel the transaction, which can still land. See
+<a href="../classes/Connection.html#confirmtransaction" class="tsd-kind-method">Connection.confirmTransaction</a>.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -33,7 +38,7 @@ commitment, then to 'finalized'.</p>
 </div></li></ul></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/solana-foundation/solana-web3.js/blob/cf9d6d977088ae89ad2f42bd0d038313b8ed1023/packages/web3.js/src/utils/send-and-confirm-transaction.ts#L24">packages/web3.js/src/utils/send-and-confirm-transaction.ts:24</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/solana-foundation/solana-web3.js/blob/e23c9e8c21c6e411a6438924b16b09b3c0eb243e/packages/web3.js/src/utils/send-and-confirm-transaction.ts#L30">packages/web3.js/src/utils/send-and-confirm-transaction.ts:30</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
