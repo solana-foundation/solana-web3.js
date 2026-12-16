@@ -679,8 +679,9 @@ export type BaseTransactionConfirmationStrategy = Readonly<{
   /**
    * A signal that, when aborted, cancels any outstanding transaction confirmation operations.
    *
-   * Without one, confirmation stays pending for as long as the RPC returns
-   * errors. Aborting stops the wait but does not cancel the transaction. See
+   * Without one, confirmation can stay pending indefinitely while expiry polls
+   * keep failing and no signature notification arrives. Aborting stops the
+   * wait but does not cancel the transaction. See
    * {@link Connection.confirmTransaction}.
    */
   abortSignal?: AbortSignal;
@@ -3891,22 +3892,24 @@ export class Connection
   /**
    * Wait for a transaction to reach the requested commitment.
    *
-   * A blockheight strategy rejects with
-   * {@link TransactionExpiredBlockheightExceededError} once the cluster passes
-   * `lastValidBlockHeight`. A durable nonce strategy rejects with
-   * {@link TransactionExpiredNonceInvalidError} once the nonce advances. Both
-   * detect expiry by polling the RPC and keep polling when a request fails,
-   * because an RPC error says nothing about whether the transaction landed.
-   * While the RPC keeps failing and no signature notification arrives, the
-   * returned promise stays pending.
+   * A blockheight strategy polls the block height until it passes
+   * `lastValidBlockHeight`, and a durable nonce strategy polls the nonce
+   * account until the nonce advances. The strategy then checks the signature
+   * status once more and, if the transaction still has not reached the
+   * commitment, rejects with {@link TransactionExpiredBlockheightExceededError}
+   * or {@link TransactionExpiredNonceInvalidError}.
+   *
+   * A failed poll is retried, because an RPC error says nothing about whether
+   * the transaction landed. While polls keep failing and no signature
+   * notification arrives, the returned promise stays pending.
    *
    * Pass `abortSignal` in the strategy to bound the wait. Aborting rejects with
-   * the signal's reason. It does not cancel the transaction, which can still
-   * land, so treat an abort as an unknown outcome and look the signature up
-   * with {@link Connection.getSignatureStatus} before signing a replacement.
-   * With a blockheight strategy, use a timeout longer than the cluster takes to
-   * produce the 150 blocks a blockhash stays valid for. A shorter one can fire
-   * while the transaction is still able to land.
+   * the signal's reason. It does not cancel the transaction, so the outcome is
+   * unknown: the transaction may have landed or may still land. Before signing
+   * a replacement, verify that the original can no longer land (the block
+   * height has passed `lastValidBlockHeight`, or the nonce has advanced) and
+   * that it did not succeed. A missing signature status alone establishes
+   * neither.
    *
    * @example
    * ```ts
@@ -3920,7 +3923,7 @@ export class Connection
    *   });
    * } catch (error) {
    *   if (abortSignal.aborted) {
-   *     // Outcome unknown. Look the signature up before signing a replacement.
+   *     // Outcome unknown. The transaction may have landed or may still land.
    *   }
    *   throw error;
    * }
