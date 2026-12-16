@@ -79,6 +79,7 @@ import {
   Context,
   GetBlockWithEncodingConfig,
   GetFullTransactionsForAddressConfig,
+  GetProgramAccountsWithEncodingConfig,
   GetTransactionWithEncodingConfig,
   GetVersionedTransactionConfig,
   GetTransactionsForAddressConfig,
@@ -1282,6 +1283,203 @@ describe('Connection', function () {
       ).rejects.toMatchObject({
         name: 'SolanaJSONRPCError',
         message: `failed to get info for accounts ${account.toBase58()}: invalid param`,
+      });
+    });
+
+    const filters = [{memcmp: {offset: 0n, bytes: '2'}}];
+    const rpcFilters = [{memcmp: {offset: 0, bytes: '2', encoding: 'base58'}}];
+
+    it('get program accounts with jsonParsed encoding and filters', async () => {
+      const programId = (await Keypair.generate()).publicKey;
+      const [parsedKey, bytesKey] = await Promise.all(
+        [0, 1].map(async () => (await Keypair.generate()).publicKey),
+      );
+      await mockRpcResponse({
+        method: 'getProgramAccounts',
+        params: [
+          programId.toBase58(),
+          {
+            commitment: 'processed',
+            encoding: 'jsonParsed',
+            filters: rpcFilters,
+            minContextSlot: 5,
+          },
+        ],
+        value: [
+          {account: rawParsedAccount, pubkey: parsedKey.toBase58()},
+          {account: rawBytesAccount, pubkey: bytesKey.toBase58()},
+        ],
+      });
+
+      const programAccounts = await connection.getProgramAccounts(programId, {
+        commitment: 'processed',
+        encoding: 'jsonParsed',
+        filters,
+        minContextSlot: 5n,
+      });
+
+      expect(programAccounts).to.eql([
+        {account: parsedAccount, pubkey: parsedKey},
+        {account: bytesAccount, pubkey: bytesKey},
+      ]);
+    });
+
+    it('get program accounts with jsonParsed encoding, filters, and context', async () => {
+      const programId = (await Keypair.generate()).publicKey;
+      const accountKey = (await Keypair.generate()).publicKey;
+      await mockRpcResponse({
+        method: 'getProgramAccounts',
+        params: [
+          programId.toBase58(),
+          {
+            commitment: 'confirmed',
+            encoding: 'jsonParsed',
+            filters: rpcFilters,
+            withContext: true,
+          },
+        ],
+        value: [{account: rawParsedAccount, pubkey: accountKey.toBase58()}],
+        withContext: true,
+      });
+
+      const programAccounts = await connection.getProgramAccounts(programId, {
+        encoding: 'jsonParsed',
+        filters,
+        withContext: true,
+      });
+
+      expect(programAccounts.context.slot).to.eq(11n);
+      expect(programAccounts.value).to.eql([
+        {account: parsedAccount, pubkey: accountKey},
+      ]);
+    });
+
+    it('get program accounts with an encoding config follows its encoding and context', async () => {
+      const programId = (await Keypair.generate()).publicKey;
+      const accountKey = (await Keypair.generate()).publicKey;
+      const configs: GetProgramAccountsWithEncodingConfig[] = [
+        {encoding: 'jsonParsed', filters},
+        {encoding: 'jsonParsed', filters, withContext: true},
+        {dataSlice, encoding: 'base64', filters, withContext: false},
+      ];
+      await mockRpcResponse({
+        method: 'getProgramAccounts',
+        params: [
+          programId.toBase58(),
+          {
+            commitment: 'confirmed',
+            encoding: 'jsonParsed',
+            filters: rpcFilters,
+          },
+        ],
+        value: [{account: rawBytesAccount, pubkey: accountKey.toBase58()}],
+      });
+      await mockRpcResponse({
+        method: 'getProgramAccounts',
+        params: [
+          programId.toBase58(),
+          {
+            commitment: 'confirmed',
+            encoding: 'jsonParsed',
+            filters: rpcFilters,
+            withContext: true,
+          },
+        ],
+        value: [{account: rawBytesAccount, pubkey: accountKey.toBase58()}],
+        withContext: true,
+      });
+      await mockRpcResponse({
+        method: 'getProgramAccounts',
+        params: [
+          programId.toBase58(),
+          {
+            commitment: 'confirmed',
+            dataSlice,
+            encoding: 'base64',
+            filters: rpcFilters,
+          },
+        ],
+        value: [{account: rawBytesAccount, pubkey: accountKey.toBase58()}],
+      });
+
+      const responses = [];
+      for (const config of configs) {
+        responses.push(await connection.getProgramAccounts(programId, config));
+      }
+
+      const expected = [{account: bytesAccount, pubkey: accountKey}];
+      expect(responses).to.eql([
+        expected,
+        {context: {slot: 11n}, value: expected},
+        expected,
+      ]);
+    });
+
+    it('get parsed program accounts delegates without data slice or context', async () => {
+      const programId = (await Keypair.generate()).publicKey;
+      const accountKey = (await Keypair.generate()).publicKey;
+      await mockRpcResponse({
+        method: 'getProgramAccounts',
+        params: [
+          programId.toBase58(),
+          {
+            commitment: 'processed',
+            encoding: 'jsonParsed',
+            filters: rpcFilters,
+            minContextSlot: 5,
+          },
+        ],
+        value: [{account: rawParsedAccount, pubkey: accountKey.toBase58()}],
+      });
+      await mockRpcResponse({
+        method: 'getProgramAccounts',
+        params: [
+          programId.toBase58(),
+          {commitment: 'processed', encoding: 'jsonParsed'},
+        ],
+        value: [{account: rawBytesAccount, pubkey: accountKey.toBase58()}],
+      });
+      const widerConfig = {
+        commitment: 'processed',
+        dataSlice,
+        encoding: 'base64',
+        filters,
+        minContextSlot: 5,
+        withContext: true,
+      } as const;
+
+      const withConfig = await connection.getParsedProgramAccounts(
+        programId,
+        widerConfig,
+      );
+      const withCommitment = await connection.getParsedProgramAccounts(
+        programId,
+        'processed',
+      );
+
+      expect(withConfig).to.eql([{account: parsedAccount, pubkey: accountKey}]);
+      expect(withCommitment).to.eql([
+        {account: bytesAccount, pubkey: accountKey},
+      ]);
+    });
+
+    it('get program accounts with jsonParsed encoding wraps RPC errors', async () => {
+      const programId = (await Keypair.generate()).publicKey;
+      await mockRpcResponse({
+        method: 'getProgramAccounts',
+        params: [
+          programId.toBase58(),
+          {commitment: 'confirmed', encoding: 'jsonParsed'},
+        ],
+        error: {code: -32602, message: 'invalid param'},
+      });
+
+      await expect(
+        connection.getProgramAccounts(programId, {encoding: 'jsonParsed'}),
+      ).rejects.toMatchObject({
+        name: 'SolanaJSONRPCError',
+        code: -32602,
+        message: `failed to get accounts owned by program ${programId.toBase58()}: invalid param`,
       });
     });
   }
