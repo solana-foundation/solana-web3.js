@@ -69,6 +69,8 @@ These notes summarize the user-facing changes that landed since 1.98.4.
 - `getStakeMinimumDelegation`, `getBlocks`, and `getBlocksWithLimit` accept `minContextSlot`, and `requestAirdrop` accepts `recentBlockhash` to choose the blockhash its airdrop transaction uses instead of the node's latest confirmed one. Each is sent only when set.
 - `getTokenAccountsByOwner` and `getTokenAccountsByDelegate` accept an `encoding` of `'base64'` (default) or `'jsonParsed'`, which returns each account's data as `ParsedAccountData`. `dataSlice` only applies to `'base64'`. The new `GetTokenAccountsByOwnerWithEncodingConfig` and `GetTokenAccountsByDelegateWithEncodingConfig` types describe the full configs.
 - `getParsedTokenAccountsByOwner` is deprecated. Call `getTokenAccountsByOwner` with `encoding: 'jsonParsed'` instead.
+- `getAccountInfo`, `getAccountInfoAndContext`, `getMultipleAccountsInfo`, and `getMultipleAccountsInfoAndContext` accept an `encoding` of `'base64'` (default, `Uint8Array` data) or `'jsonParsed'`, which returns `ParsedAccountData` when the RPC can parse the account and `Uint8Array` otherwise. Missing accounts are still `null`, and `dataSlice` only applies to `'base64'`. The new `GetAccountInfoWithEncodingConfig` and `GetMultipleAccountsWithEncodingConfig` types describe the full configs.
+- `getParsedAccountInfo` and `getMultipleParsedAccounts` are deprecated. Call `getAccountInfoAndContext` or `getMultipleAccountsInfoAndContext` with `encoding: 'jsonParsed'` instead.
 - Many RPC arrays and nested collections are now readonly, so code that mutates in place may need to spread or clone first.
 
 ### Addresses, transactions, and signing
