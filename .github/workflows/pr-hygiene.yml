@@ -16,4 +16,4 @@ concurrency:
 
 jobs:
   pr-hygiene:
-    uses: solana-foundation/github-workflows/.github/workflows/pr-hygiene.yml@326993a9ccdf8ca4bb8dda940f786b1639973fc4 # v0.7.0
+    uses: solana-foundation/github-workflows/.github/workflows/pr-hygiene.yml@39d54c4c89e22652c8730366f28a6e7c63bf7d44 # v0.7.1
