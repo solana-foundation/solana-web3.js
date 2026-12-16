@@ -2711,6 +2711,35 @@ export type GetMultipleAccountsConfig = {
 };
 
 /** @inline */
+type Base64AccountInfoConfig = GetAccountInfoConfig & {
+  /** Optional encoding for account data (default base64) */
+  encoding?: 'base64';
+};
+
+/** @inline */
+type JsonParsedAccountInfoConfig = Omit<GetAccountInfoConfig, 'dataSlice'> & {
+  /**
+   * Return account data parsed by the RPC as {@link ParsedAccountData}, or
+   * as bytes when the RPC has no parser for the account
+   */
+  encoding: 'jsonParsed';
+  /** Data slicing is not supported with `jsonParsed` */
+  dataSlice?: never;
+};
+
+/** @inline */
+type AccountInfoWithEncodingConfig =
+  | Base64AccountInfoConfig
+  | JsonParsedAccountInfoConfig;
+
+/** Configuration for `getAccountInfo` including parsed account data. */
+export type GetAccountInfoWithEncodingConfig = AccountInfoWithEncodingConfig;
+
+/** Configuration for `getMultipleAccountsInfo` including parsed account data. */
+export type GetMultipleAccountsWithEncodingConfig =
+  AccountInfoWithEncodingConfig;
+
+/** @inline */
 type TokenAccountsConfig = {
   /** Optional commitment level */
   commitment?: Commitment;
@@ -3607,34 +3636,33 @@ export class Connection
    */
   async getAccountInfoAndContext(
     publicKey: PublicKey,
-    commitmentOrConfig?: Commitment | GetAccountInfoConfig,
-  ): Promise<RpcResponseAndContext<AccountInfoWithSpace<Uint8Array> | null>> {
+    commitmentOrConfig?: Commitment | Base64AccountInfoConfig,
+  ): Promise<RpcResponseAndContext<AccountInfoWithSpace<Uint8Array> | null>>;
+
+  /**
+   * Fetch all the account info for the specified public key, return with
+   * context. The shape of the account data depends on the `encoding` of the
+   * config.
+   */
+  async getAccountInfoAndContext(
+    publicKey: PublicKey,
+    commitmentOrConfig?: Commitment | GetAccountInfoWithEncodingConfig,
+  ): Promise<
+    RpcResponseAndContext<AccountInfoWithSpace<
+      ParsedAccountData | Uint8Array
+    > | null>
+  >;
+
+  async getAccountInfoAndContext(
+    publicKey: PublicKey,
+    commitmentOrConfig?: Commitment | GetAccountInfoWithEncodingConfig,
+  ): Promise<
+    RpcResponseAndContext<AccountInfoWithSpace<
+      ParsedAccountData | Uint8Array
+    > | null>
+  > {
     try {
-      const {commitment, config} =
-        extractCommitmentFromConfig(commitmentOrConfig);
-      const typedPublicKey = publicKey.toBase58();
-      const rpcCommitment = this._resolveCommitment(commitment);
-      const minContextSlot = config?.minContextSlot;
-
-      const response = await this._typedRpc
-        .getAccountInfo(typedPublicKey, {
-          commitment: rpcCommitment,
-          dataSlice: config?.dataSlice,
-          encoding: 'base64',
-          minContextSlot: coerceOptionalNumericToBigInt(
-            minContextSlot,
-            'minContextSlot',
-          ),
-        })
-        .send();
-
-      return {
-        context: response.context,
-        value: mapBase64AccountInfo(
-          response.value,
-          'Expected raw account info rentEpoch',
-        ),
-      };
+      return await this.fetchAccountInfo(publicKey, commitmentOrConfig);
     } catch (error) {
       throwSolanaRpcErrorIfNeeded(
         error,
@@ -3645,6 +3673,9 @@ export class Connection
 
   /**
    * Fetch parsed account info for the specified public key
+   *
+   * @deprecated Instead, call {@link getAccountInfoAndContext} with
+   * `encoding: 'jsonParsed'`.
    */
   async getParsedAccountInfo(
     publicKey: PublicKey,
@@ -3654,37 +3685,13 @@ export class Connection
       Uint8Array | ParsedAccountData
     > | null>
   > {
-    try {
-      const {commitment, config} =
-        extractCommitmentFromConfig(commitmentOrConfig);
-      const typedPublicKey = publicKey.toBase58();
-      const rpcCommitment = this._resolveCommitment(commitment);
-      const minContextSlot = config?.minContextSlot;
-
-      const response = await this._typedRpc
-        .getAccountInfo(typedPublicKey, {
-          commitment: rpcCommitment,
-          encoding: 'jsonParsed',
-          minContextSlot: coerceOptionalNumericToBigInt(
-            minContextSlot,
-            'minContextSlot',
-          ),
-        })
-        .send();
-
-      return {
-        context: response.context,
-        value: mapJsonParsedAccountInfo(
-          response.value,
-          'Expected parsed account info rentEpoch',
-        ),
-      };
-    } catch (error) {
-      throwSolanaRpcErrorIfNeeded(
-        error,
-        `failed to get info about account ${publicKey.toBase58()}`,
-      );
-    }
+    const {commitment, config} =
+      extractCommitmentFromConfig(commitmentOrConfig);
+    return await this.getAccountInfoAndContext(publicKey, {
+      commitment,
+      encoding: 'jsonParsed',
+      minContextSlot: config?.minContextSlot,
+    });
   }
 
   /**
@@ -3692,35 +3699,28 @@ export class Connection
    */
   async getAccountInfo(
     publicKey: PublicKey,
-    commitmentOrConfig?: Commitment | GetAccountInfoConfig,
-  ): Promise<AccountInfoWithSpace<Uint8Array> | null> {
+    commitmentOrConfig?: Commitment | Base64AccountInfoConfig,
+  ): Promise<AccountInfoWithSpace<Uint8Array> | null>;
+
+  /**
+   * Fetch all the account info for the specified public key. The shape of
+   * the account data depends on the `encoding` of the config.
+   */
+  async getAccountInfo(
+    publicKey: PublicKey,
+    commitmentOrConfig?: Commitment | GetAccountInfoWithEncodingConfig,
+  ): Promise<AccountInfoWithSpace<ParsedAccountData | Uint8Array> | null>;
+
+  async getAccountInfo(
+    publicKey: PublicKey,
+    commitmentOrConfig?: Commitment | GetAccountInfoWithEncodingConfig,
+  ): Promise<AccountInfoWithSpace<ParsedAccountData | Uint8Array> | null> {
     try {
-      const {commitment, config} =
-        extractCommitmentFromConfig(commitmentOrConfig);
-      const typedPublicKey = publicKey.toBase58();
-      const rpcCommitment = this._resolveCommitment(commitment);
-      const minContextSlot = config?.minContextSlot;
-
-      const response = await this._typedRpc
-        .getAccountInfo(typedPublicKey, {
-          commitment: rpcCommitment,
-          dataSlice: config?.dataSlice,
-          encoding: 'base64',
-          minContextSlot: coerceOptionalNumericToBigInt(
-            minContextSlot,
-            'minContextSlot',
-          ),
-        })
-        .send();
-
-      if (response.value == null) {
-        return null;
-      }
-
-      return mapBase64AccountInfo(
-        response.value,
-        'Expected raw account info rentEpoch',
+      const response = await this.fetchAccountInfo(
+        publicKey,
+        commitmentOrConfig,
       );
+      return response.value;
     } catch (e) {
       throw new Error(
         'failed to get info about account ' +
@@ -3731,8 +3731,60 @@ export class Connection
     }
   }
 
+  private async fetchAccountInfo(
+    publicKey: PublicKey,
+    commitmentOrConfig?: Commitment | GetAccountInfoWithEncodingConfig,
+  ) {
+    const {commitment, config} =
+      extractCommitmentFromConfig(commitmentOrConfig);
+    const typedPublicKey = publicKey.toBase58();
+    const rpcCommitment = this._resolveCommitment(commitment);
+    const minContextSlot = coerceOptionalNumericToBigInt(
+      config?.minContextSlot,
+      'minContextSlot',
+    );
+
+    if (config?.encoding === 'jsonParsed') {
+      const response = await this._typedRpc
+        .getAccountInfo(typedPublicKey, {
+          commitment: rpcCommitment,
+          encoding: 'jsonParsed',
+          minContextSlot,
+        })
+        .send();
+
+      return {
+        context: response.context,
+        value: mapJsonParsedAccountInfo(
+          response.value,
+          'Expected parsed account info rentEpoch',
+        ),
+      };
+    }
+
+    const response = await this._typedRpc
+      .getAccountInfo(typedPublicKey, {
+        commitment: rpcCommitment,
+        dataSlice: config?.dataSlice,
+        encoding: 'base64',
+        minContextSlot,
+      })
+      .send();
+
+    return {
+      context: response.context,
+      value: mapBase64AccountInfo(
+        response.value,
+        'Expected raw account info rentEpoch',
+      ),
+    };
+  }
+
   /**
    * Fetch all the account info for multiple accounts specified by an array of public keys, return with context
+   *
+   * @deprecated Instead, call {@link getMultipleAccountsInfoAndContext} with
+   * `encoding: 'jsonParsed'`.
    */
   async getMultipleParsedAccounts(
     publicKeys: PublicKey[],
@@ -3742,38 +3794,12 @@ export class Connection
       (AccountInfoWithSpace<Uint8Array | ParsedAccountData> | null)[]
     >
   > {
-    try {
-      const {commitment, config} = extractCommitmentFromConfig(rawConfig);
-      const typedPublicKeys = publicKeys.map(key => key.toBase58());
-      const rpcCommitment = this._resolveCommitment(commitment);
-      const minContextSlot = config?.minContextSlot;
-
-      const response = await this._typedRpc
-        .getMultipleAccounts(typedPublicKeys, {
-          commitment: rpcCommitment,
-          encoding: 'jsonParsed',
-          minContextSlot: coerceOptionalNumericToBigInt(
-            minContextSlot,
-            'minContextSlot',
-          ),
-        })
-        .send();
-
-      return {
-        context: response.context,
-        value: response.value.map(account =>
-          mapJsonParsedAccountInfo(
-            account,
-            'Expected parsed account info rentEpoch',
-          ),
-        ),
-      };
-    } catch (error) {
-      throwSolanaRpcErrorIfNeeded(
-        error,
-        `failed to get info for accounts ${publicKeys.map(key => key.toBase58()).join(',')}`,
-      );
-    }
+    const {commitment, config} = extractCommitmentFromConfig(rawConfig);
+    return await this.getMultipleAccountsInfoAndContext(publicKeys, {
+      commitment,
+      encoding: 'jsonParsed',
+      minContextSlot: config?.minContextSlot,
+    });
   }
 
   /**
@@ -3781,26 +3807,69 @@ export class Connection
    */
   async getMultipleAccountsInfoAndContext(
     publicKeys: PublicKey[],
-    commitmentOrConfig?: Commitment | GetMultipleAccountsConfig,
+    commitmentOrConfig?: Commitment | Base64AccountInfoConfig,
   ): Promise<
     RpcResponseAndContext<(AccountInfoWithSpace<Uint8Array> | null)[]>
+  >;
+
+  /**
+   * Fetch all the account info for multiple accounts specified by an array
+   * of public keys, return with context. The shape of the account data
+   * depends on the `encoding` of the config.
+   */
+  async getMultipleAccountsInfoAndContext(
+    publicKeys: PublicKey[],
+    commitmentOrConfig?: Commitment | GetMultipleAccountsWithEncodingConfig,
+  ): Promise<
+    RpcResponseAndContext<
+      (AccountInfoWithSpace<ParsedAccountData | Uint8Array> | null)[]
+    >
+  >;
+
+  async getMultipleAccountsInfoAndContext(
+    publicKeys: PublicKey[],
+    commitmentOrConfig?: Commitment | GetMultipleAccountsWithEncodingConfig,
+  ): Promise<
+    RpcResponseAndContext<
+      (AccountInfoWithSpace<ParsedAccountData | Uint8Array> | null)[]
+    >
   > {
     try {
       const {commitment, config} =
         extractCommitmentFromConfig(commitmentOrConfig);
       const typedPublicKeys = publicKeys.map(key => key.toBase58());
       const rpcCommitment = this._resolveCommitment(commitment);
-      const minContextSlot = config?.minContextSlot;
+      const minContextSlot = coerceOptionalNumericToBigInt(
+        config?.minContextSlot,
+        'minContextSlot',
+      );
+
+      if (config?.encoding === 'jsonParsed') {
+        const response = await this._typedRpc
+          .getMultipleAccounts(typedPublicKeys, {
+            commitment: rpcCommitment,
+            encoding: 'jsonParsed',
+            minContextSlot,
+          })
+          .send();
+
+        return {
+          context: response.context,
+          value: response.value.map(account =>
+            mapJsonParsedAccountInfo(
+              account,
+              'Expected parsed account info rentEpoch',
+            ),
+          ),
+        };
+      }
 
       const response = await this._typedRpc
         .getMultipleAccounts(typedPublicKeys, {
           commitment: rpcCommitment,
           dataSlice: config?.dataSlice,
           encoding: 'base64',
-          minContextSlot: coerceOptionalNumericToBigInt(
-            minContextSlot,
-            'minContextSlot',
-          ),
+          minContextSlot,
         })
         .send();
 
@@ -3823,8 +3892,23 @@ export class Connection
    */
   async getMultipleAccountsInfo(
     publicKeys: PublicKey[],
-    commitmentOrConfig?: Commitment | GetMultipleAccountsConfig,
-  ): Promise<(AccountInfoWithSpace<Uint8Array> | null)[]> {
+    commitmentOrConfig?: Commitment | Base64AccountInfoConfig,
+  ): Promise<(AccountInfoWithSpace<Uint8Array> | null)[]>;
+
+  /**
+   * Fetch all the account info for multiple accounts specified by an array
+   * of public keys. The shape of the account data depends on the `encoding`
+   * of the config.
+   */
+  async getMultipleAccountsInfo(
+    publicKeys: PublicKey[],
+    commitmentOrConfig?: Commitment | GetMultipleAccountsWithEncodingConfig,
+  ): Promise<(AccountInfoWithSpace<ParsedAccountData | Uint8Array> | null)[]>;
+
+  async getMultipleAccountsInfo(
+    publicKeys: PublicKey[],
+    commitmentOrConfig?: Commitment | GetMultipleAccountsWithEncodingConfig,
+  ): Promise<(AccountInfoWithSpace<ParsedAccountData | Uint8Array> | null)[]> {
     const res = await this.getMultipleAccountsInfoAndContext(
       publicKeys,
       commitmentOrConfig,
@@ -6249,7 +6333,7 @@ export class Connection
   ): Promise<RpcResponseAndContext<AddressLookupTableAccount | null>> {
     const {context, value: accountInfo} = await this.getAccountInfoAndContext(
       accountKey,
-      config,
+      {...config, encoding: 'base64'},
     );
 
     let value = null;
@@ -6285,7 +6369,9 @@ export class Connection
   ): Promise<RpcResponseAndContext<NonceAccount | null>> {
     const {context, value: accountInfo} = await this.getAccountInfoAndContext(
       nonceAccount,
-      commitmentOrConfig,
+      typeof commitmentOrConfig === 'string'
+        ? commitmentOrConfig
+        : {...commitmentOrConfig, encoding: 'base64'},
     );
 
     let value = null;
