@@ -15,6 +15,12 @@ import assert from './assert';
  * If `commitment` option is not specified, falls back to the connection's
  * commitment, then to 'finalized'.
  *
+ * When confirming by block height or durable nonce, confirmation can stay
+ * pending indefinitely while expiry polls keep failing and no signature
+ * notification arrives. Pass `options.abortSignal` to bound the wait. Aborting
+ * does not cancel the transaction, which can still land. See
+ * {@link Connection.confirmTransaction}.
+ *
  * @param {Connection} connection
  * @param {Transaction} transaction
  * @param {Array<TransactionPartialSigner>} signers
