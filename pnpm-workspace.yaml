@@ -19,10 +19,10 @@ catalog:
   '@solana/rpc-subscriptions-api': ^8.6.0
   '@solana/rpc-types': ^8.6.0
   '@solana/signers': ^8.6.0
-  '@solana/surfpool': ^1.9.0
+  '@solana/surfpool': ^1.10.0
   '@solana/wallet-standard-features': ^1.5.0
   '@solana/wallet-standard-util': ^1.2.0
-  '@types/node': 26.6.11
+  '@types/node': 26.6.12
   '@types/react': ^19.3.3
   '@types/react-dom': ^19.3.0
   '@vitest/browser-playwright': 5.1.2

@@ -59,7 +59,7 @@
   },
   "dependencies": {
     "@noble/curves": "^1.4.2",
-    "@noble/hashes": "^1.4.0",
+    "@noble/hashes": "^1.8.2",
     "@solana-program/address-lookup-table": "catalog:",
     "@solana-program/compute-budget": "catalog:",
     "@solana-program/loader-v3": "catalog:",
@@ -77,11 +77,11 @@
     "@solana/rpc-types": "catalog:",
     "@types/node": "catalog:",
     "@types/ws": "^8.18.2",
-    "rolldown": "^1.4.0",
-    "rolldown-plugin-dts": "^0.30.4",
+    "rolldown": "^1.5.0",
+    "rolldown-plugin-dts": "^0.31.0",
     "typedoc": "^0.28.20",
     "typescript": "catalog:",
     "vitest": "catalog:",
-    "ws": "^8.23.1"
+    "ws": "^8.23.2"
   }
 }
