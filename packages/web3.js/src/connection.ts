@@ -676,7 +676,13 @@ export type DurableNonceTransactionConfirmationStrategy =
  * Properties shared by all transaction confirmation strategies
  */
 export type BaseTransactionConfirmationStrategy = Readonly<{
-  /** A signal that, when aborted, cancels any outstanding transaction confirmation operations */
+  /**
+   * A signal that, when aborted, cancels any outstanding transaction confirmation operations.
+   *
+   * Without one, confirmation stays pending for as long as the RPC returns
+   * errors. Aborting stops the wait but does not cancel the transaction. See
+   * {@link Connection.confirmTransaction}.
+   */
   abortSignal?: AbortSignal;
   signature: TransactionSignature;
 }>;
@@ -3882,6 +3888,44 @@ export class Connection
     }
   }
 
+  /**
+   * Wait for a transaction to reach the requested commitment.
+   *
+   * A blockheight strategy rejects with
+   * {@link TransactionExpiredBlockheightExceededError} once the cluster passes
+   * `lastValidBlockHeight`. A durable nonce strategy rejects with
+   * {@link TransactionExpiredNonceInvalidError} once the nonce advances. Both
+   * detect expiry by polling the RPC and keep polling when a request fails,
+   * because an RPC error says nothing about whether the transaction landed.
+   * While the RPC keeps failing and no signature notification arrives, the
+   * returned promise stays pending.
+   *
+   * Pass `abortSignal` in the strategy to bound the wait. Aborting rejects with
+   * the signal's reason. It does not cancel the transaction, which can still
+   * land, so treat an abort as an unknown outcome and look the signature up
+   * with {@link Connection.getSignatureStatus} before signing a replacement.
+   * With a blockheight strategy, use a timeout longer than the cluster takes to
+   * produce the 150 blocks a blockhash stays valid for. A shorter one can fire
+   * while the transaction is still able to land.
+   *
+   * @example
+   * ```ts
+   * const abortSignal = AbortSignal.timeout(60_000);
+   * try {
+   *   await connection.confirmTransaction({
+   *     signature,
+   *     blockhash,
+   *     lastValidBlockHeight,
+   *     abortSignal,
+   *   });
+   * } catch (error) {
+   *   if (abortSignal.aborted) {
+   *     // Outcome unknown. Look the signature up before signing a replacement.
+   *   }
+   *   throw error;
+   * }
+   * ```
+   */
   confirmTransaction(
     strategy: TransactionConfirmationStrategy,
     commitment?: Commitment,
