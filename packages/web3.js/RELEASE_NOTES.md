@@ -31,9 +31,11 @@ These notes summarize the user-facing changes that landed since 1.98.4.
 - `AccountInfo`-like responses now use `Uint8Array` payloads, readonly wrappers, and `space: bigint` instead of the old mutable `Buffer`-centric shapes.
 - The deprecated FeeCalculator surface was removed, including `FeeCalculator`, `getRecentBlockhash`, `getRecentBlockhashAndContext`, and `getFeeCalculatorForBlockhash`.
 - The legacy `Account` class was removed.
+- `ConnectionConfig.httpAgent` was removed. Pass a custom `fetch` to control the HTTP client.
+- The deprecated `Connection` methods `getStakeActivation` (no replacement), `getTotalSupply` (use `getSupply`), `getConfirmedSignaturesForAddress`, and `getConfirmedSignaturesForAddress2` (use `getSignaturesForAddress`) were removed.
 - Deprecated BufferLayout-based internals and compatibility surfaces were removed in favor of codec-backed implementations.
 - `Connection.getMinimumBalanceForRentExemption(...)` now propagates RPC and transport failures instead of logging a warning and resolving `0n`. Callers that relied on the zero fallback must handle the rejection, because a failed rent query should not be mistaken for a rent-free account.
-- `Transaction.add(...)` now narrows its inputs with `instanceof Transaction` and `instanceof TransactionInstruction` instead of the previous `'instructions' in item` / `'data' in item` duck-typing checks. Loose "Transaction-like" or "TransactionInstruction-like" objects that aren't real instances will no longer be accepted at runtime. Well-typed TypeScript callers are unaffected.
+- `Transaction.add(...)` now narrows its inputs with `instanceof Transaction` instead of the previous `'instructions' in item` duck-typing check. A loose "Transaction-like" object that isn't a real `Transaction` instance is no longer merged at runtime. Plain `{ keys, programId, data }` instruction objects are still accepted and wrapped in a `TransactionInstruction`.
 
 ## API And Runtime Changes
 

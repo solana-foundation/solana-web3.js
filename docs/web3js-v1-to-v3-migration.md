@@ -18,7 +18,7 @@ If the migration also touches `@solana/spl-token`, see the companion guide [`doc
 - **Byte handling**: Buffer-oriented internals moved to `Uint8Array` and array-like byte inputs.
 - **RPC numeric types**: many RPC numeric fields now use bigint.
 - **RPC mutability and wrappers**: many responses are readonly, and `AccountInfo`-like shapes now carry `space: bigint` plus readonly wrappers.
-- **Removed legacy APIs**: the `unique()` helper on `PublicKey`, `Account`, fee-calculator methods, and `BufferLayout` surfaces are gone.
+- **Removed legacy APIs**: the `unique()` helper on `PublicKey`, `Account`, fee-calculator methods, `ConnectionConfig.httpAgent`, and `BufferLayout` surfaces are gone.
 - **Program and message codecs**: newer codecs and generated-client-backed flows replace many older manual or BufferLayout-backed assumptions.
 
 ## Common migration patterns
@@ -69,6 +69,7 @@ Search for removed APIs and signatures before chasing softer type churn:
 - `getRecentBlockhash`
 - `getRecentBlockhashAndContext`
 - `getFeeCalculatorForBlockhash`
+- `httpAgent` in `ConnectionConfig` (pass a custom `fetch` instead)
 - `sign`
 - `partialSign`
 - `VersionedTransaction.sign`
@@ -86,6 +87,7 @@ Check whether the app only uses public keys as opaque values, or whether it depe
 Find all call sites that previously assumed sync behavior for signature verification, key generation, message signing, transaction signing, or transaction serialization.
 
 - Existing transaction signing methods are now async: add `await` to `transaction.sign(...)`, `transaction.partialSign(...)`, and `versionedTransaction.sign(...)` call sites.
+- TypeScript does not flag a missing `await` on these calls. An unawaited `versionedTransaction.sign(...)` typechecks, and a following `serialize()` returns a transaction with an all-zero signature that only fails when sent. Enable the type-aware [`no-floating-promises`](https://typescript-eslint.io/rules/no-floating-promises/) lint rule (typescript-eslint, or oxlint's `typescript/no-floating-promises`) to find them.
 - Replace removed sync-only helpers with the current async surfaces: `sign` and `VersionedTransaction.sign` become `await transaction.sign(...)`, `partialSign` becomes `await transaction.partialSign(...)`, and sync PDA helpers become `await PublicKey.createProgramAddress(...)` or `await PublicKey.findProgramAddress(...)`.
 - Add `async` to any function that now calls `Keypair.generate()`, `Keypair.fromSecretKey(...)`, `Keypair.fromSeed(...)`, `PublicKey.createProgramAddress(...)`, `PublicKey.findProgramAddress(...)`, transaction signing, signature verification, or legacy `Transaction.serialize(...)`, then add the corresponding `await` at each call site.
 - Fix the immediate sync assumptions after those calls: if code reads `.publicKey` from a newly created keypair, inspects transaction signatures right after signing, or serializes a legacy transaction after enabling signature verification, move that code after the awaited call.
@@ -147,6 +149,7 @@ Start with searches like:
 ## Common failure modes
 
 - A migration updates imports but misses behavior changes, especially async transaction APIs and default commitment changes.
+- A `sign(...)` call left without `await` still passes the typecheck, so a `VersionedTransaction` is serialized and sent with all-zero signatures.
 - `bigint` values leak into code that expects `number`, causing subtle comparison, sort, serialization, or schema bugs.
 - `JSON.stringify(...)` or fixture helpers crash on `bigint` because migration work stopped at compile-time fixes.
 - Tests continue passing against mocks while live or integration flows still depend on old `finalized` defaults.
