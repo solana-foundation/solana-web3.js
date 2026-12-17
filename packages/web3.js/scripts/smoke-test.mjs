@@ -113,9 +113,41 @@ for (const {entry, kind} of loadable) {
       1,
     );
     console.log(`ok   ${entry} (exports, signing, serialization)`);
+
+    if (process.env.WEB3JS_EXPERIMENTAL) {
+      const {ED25519, ML_DSA_44} = mod;
+      assert.equal(
+        await ED25519.verify(signature, message, signer.publicKey.toBytes()),
+        true,
+      );
+      const keys = await ML_DSA_44.generateKeyPair();
+      const mlDsaSignature = await ML_DSA_44.sign(message, keys.secretKey);
+      assert.equal(
+        await ML_DSA_44.verify(mlDsaSignature, message, keys.publicKey),
+        true,
+      );
+      console.log(`ok   ${entry} (experimental exports)`);
+    }
   } catch (err) {
     console.error(`FAIL ${entry}: ${err.message}`);
     failed++;
+  }
+}
+
+if (process.env.WEB3JS_EXPERIMENTAL) {
+  // Declarations bundled from other packages must share this package's
+  // classes. The bundler renames a second copy to `Name$1`.
+  const entry = 'lib/index.d.ts';
+  const declarations = readFileSync(resolve(root, entry), 'utf8');
+  if (
+    /^(?:import|export) .*from ["']@solana\/web3\.js["']|declare class \w+\$\d/m.test(
+      declarations,
+    )
+  ) {
+    console.error(`FAIL ${entry}: duplicate or self-imported declarations`);
+    failed++;
+  } else {
+    console.log(`ok   ${entry} (single copy of each class)`);
   }
 }
 

@@ -2,7 +2,9 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "emitDeclarationOnly": true,
+    "rootDir": "src",
     "stripInternal": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/experimental.ts"]
 }

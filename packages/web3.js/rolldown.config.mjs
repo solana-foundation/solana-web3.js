@@ -3,8 +3,14 @@ import {createRequire} from 'node:module';
 const require = createRequire(import.meta.url);
 const {dependencies = {}, version} = require('./package.json');
 const env = process.env.NODE_ENV ?? 'production';
+const experimental = Boolean(process.env.WEB3JS_EXPERIMENTAL);
 const dependencyNames = Object.keys(dependencies);
-const isExternalDependency = id =>
+// The experimental build bundles third-party packages that are not runtime
+// dependencies. Imports made from inside node_modules by those packages are
+// bundled too, at the versions they resolve to, even when the name matches a
+// runtime dependency. Imports made by workspace sources stay external.
+const isExternalDependency = (id, importer) =>
+  !(experimental && importer?.includes('node_modules')) &&
   dependencyNames.some(
     dependency => id === dependency || id.startsWith(`${dependency}/`),
   );
@@ -13,7 +19,7 @@ function generateConfig(configType, format) {
   const browser = configType === 'browser' || configType === 'react-native';
 
   const config = {
-    input: 'src/index.ts',
+    input: experimental ? 'src/experimental.ts' : 'src/index.ts',
     platform: browser ? 'browser' : 'node',
     tsconfig: 'tsconfig.json',
     transform: {
