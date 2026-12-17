@@ -1,0 +1,656 @@
+import {ml_dsa44} from '@noble/post-quantum/ml-dsa.js';
+import {getCompiledTransactionMessageDecoder} from '@solana/kit';
+import {
+  type Blockhash,
+  type CompileV1Args,
+  type Keypair,
+  MessageV1,
+  type PublicKey,
+  TransactionMessage,
+  type V1TransactionConfig,
+} from '@solana/web3.js';
+
+import {
+  createMlDsa44SignerAddress,
+  ML_DSA_44_SCHEME,
+  MlDsa44Keypair,
+} from './ml-dsa-44-keypair.js';
+
+/**
+ * Maximum size in bytes of a serialized v2 transaction: the 8,192-byte
+ * transaction size limit proposed by SIMD-0742.
+ */
+export const MAX_TRANSACTION_V2_SIZE = 8192;
+
+const MAX_SIGNERS = 12;
+const V1_VERSION_BYTE = 0x81;
+const V2_VERSION_BYTE = 0x82;
+const ED25519_SCHEME = 0x00;
+const ED25519_SIGNATURE_LENGTH = 64;
+const ML_DSA_44_PUBLIC_KEY_LENGTH = 1312;
+const ML_DSA_44_SIGNATURE_LENGTH = 2420;
+const ED25519_ENTRY_LENGTH = 1 + ED25519_SIGNATURE_LENGTH;
+const ML_DSA_44_ENTRY_LENGTH =
+  1 + 1 + ML_DSA_44_PUBLIC_KEY_LENGTH + ML_DSA_44_SIGNATURE_LENGTH;
+
+const MESSAGE_DECODER = getCompiledTransactionMessageDecoder();
+
+type InstructionInput = CompileV1Args['instructions'][number];
+
+/**
+ * A signature of one required signer of a v2 transaction, tagged with its
+ * signature scheme. An ML-DSA-44 signature carries the public key and bump
+ * that derive its signer's address.
+ */
+export type TypedSignature =
+  | {
+      readonly scheme: 'ed25519';
+      /** 64-byte Ed25519 signature */
+      readonly signature: Uint8Array;
+    }
+  | {
+      readonly scheme: 'ml-dsa-44';
+      /** Bump of the signer address derived from `mlDsaPublicKey` */
+      readonly bump: number;
+      /** 1,312-byte ML-DSA-44 public key */
+      readonly mlDsaPublicKey: Uint8Array;
+      /** 2,420-byte ML-DSA-44 signature */
+      readonly signature: Uint8Array;
+    };
+
+/** An Ed25519 signer, such as a web3.js `Keypair`. */
+export type Ed25519Signer = Pick<Keypair, 'publicKey' | 'signBytes'>;
+
+/** A signer that {@link TransactionV2.sign} and {@link TransactionV2.partialSign} accept. */
+export type TransactionV2Signer = Ed25519Signer | MlDsa44Keypair;
+
+/** Constructor fields of a {@link TransactionV2}. */
+export type TransactionV2Ctor = {
+  /** The transaction fee payer */
+  feePayer?: PublicKey;
+  /** A recent blockhash */
+  recentBlockhash?: Blockhash;
+};
+
+/** A serialized v2 message and the addresses of its required signers. */
+type SignableMessage = {
+  /** Message bytes, opening with the 0x82 version byte */
+  bytes: Uint8Array;
+  signers: PublicKey[];
+};
+
+/**
+ * A v2 transaction (SIMD-0759): a v1 transaction (SIMD-0385) whose signers
+ * may each sign with Ed25519 or ML-DSA-44.
+ *
+ * The message is a v1 message whose version byte is 0x82, followed by one
+ * typed signature per required signer in address order.
+ *
+ * The bytes each signer signs are exactly the message bytes
+ * {@link TransactionV2.serialize} writes. A change to the message bytes,
+ * through the fee payer, blockhash, instructions or config, discards every
+ * signature. A transaction read with {@link TransactionV2.from} keeps its
+ * original message bytes until one of those is set, so co-signers sign what
+ * the other signers signed.
+ */
+export class TransactionV2 {
+  #feePayer?: PublicKey;
+  #recentBlockhash?: Blockhash;
+  #instructions: InstructionInput[] = [];
+  #config?: V1TransactionConfig;
+  /** The message that the entries of `#signatures` sign */
+  #message?: SignableMessage;
+  /**
+   * Whether `#message` holds bytes read by `from` that must not be recompiled
+   * until a field is set
+   */
+  #preserved = false;
+  #signatures: Array<TypedSignature | null> = [];
+
+  constructor(opts?: TransactionV2Ctor) {
+    this.#feePayer = opts?.feePayer;
+    this.#recentBlockhash = opts?.recentBlockhash;
+  }
+
+  /** The transaction fee payer */
+  get feePayer(): PublicKey | undefined {
+    return this.#feePayer;
+  }
+
+  set feePayer(feePayer: PublicKey | undefined) {
+    this.#invalidate();
+    this.#feePayer = feePayer;
+  }
+
+  /** A recent blockhash */
+  get recentBlockhash(): Blockhash | undefined {
+    return this.#recentBlockhash;
+  }
+
+  set recentBlockhash(recentBlockhash: Blockhash | undefined) {
+    this.#invalidate();
+    this.#recentBlockhash = recentBlockhash;
+  }
+
+  /**
+   * The message as a {@link MessageV1}, for read-only inspection of its
+   * header, accounts, instructions and config.
+   *
+   * Its `serialize()` returns the v1 encoding, which opens with 0x81 and is
+   * not what signers sign. Use {@link TransactionV2.serializeMessage} for the
+   * signed bytes.
+   *
+   * Throws until the fee payer and recent blockhash are set.
+   */
+  get message(): MessageV1 {
+    const bytes = Uint8Array.from(this.#compile().bytes);
+    bytes[0] = V1_VERSION_BYTE;
+    return MessageV1.deserialize(bytes);
+  }
+
+  /**
+   * The required signers in address order, fee payer first, with the
+   * signature of each or `null` where it is missing.
+   *
+   * Throws until the fee payer and recent blockhash are set.
+   */
+  get signatures(): Array<{
+    publicKey: PublicKey;
+    signature: TypedSignature | null;
+  }> {
+    const {signers} = this.#compile();
+    return signers.map((publicKey, index) => {
+      const signature = this.#signatures[index];
+      return {
+        publicKey,
+        signature: signature ? copySignature(signature) : null,
+      };
+    });
+  }
+
+  /**
+   * Add one or more instructions to this transaction.
+   *
+   * Accepts what `MessageV1.compile` accepts: web3.js and Kit instructions
+   * and single-transaction instruction plans.
+   */
+  add(...items: Array<InstructionInput>): this {
+    if (items.length === 0) {
+      throw new Error('No instructions');
+    }
+    this.#invalidate();
+    this.#instructions.push(...items);
+    return this;
+  }
+
+  /**
+   * Set the message-level resource limits and prioritization, replacing any
+   * set before. A v1 or v2 transaction without a compute unit limit is
+   * budgeted zero compute units.
+   */
+  setConfig(config: V1TransactionConfig | undefined): this {
+    this.#invalidate();
+    this.#config = config === undefined ? undefined : {...config};
+    return this;
+  }
+
+  /** The message bytes that every signer signs, opening with 0x82. */
+  serializeMessage(): Uint8Array {
+    return Uint8Array.from(this.#compile().bytes);
+  }
+
+  /**
+   * Sign the transaction with the given signers, discarding any signatures
+   * it already has.
+   *
+   * If the fee payer is not set, the first signer becomes the fee payer.
+   */
+  async sign(...signers: Array<TransactionV2Signer>): Promise<void> {
+    const [first] = signers;
+    if (first === undefined) {
+      throw new Error('No signers');
+    }
+    if (this.#feePayer === undefined) {
+      this.feePayer = getSignerAddress(first);
+    }
+    const message = this.#compile();
+    const signed = await signAll(message, resolveSigners(message, signers));
+    this.#assertUnchanged(message);
+    this.#signatures = message.signers.map(() => null);
+    for (const [index, signature] of signed) {
+      this.#signatures[index] = signature;
+    }
+  }
+
+  /**
+   * Add the signatures of the given signers, keeping those the transaction
+   * already has. Every signer must be the fee payer or a signer an
+   * instruction requires.
+   */
+  async partialSign(...signers: Array<TransactionV2Signer>): Promise<void> {
+    if (signers.length === 0) {
+      throw new Error('No signers');
+    }
+    const message = this.#compile();
+    const signed = await signAll(message, resolveSigners(message, signers));
+    this.#assertUnchanged(message);
+    for (const [index, signature] of signed) {
+      this.#signatures[index] = signature;
+    }
+  }
+
+  /**
+   * Add an externally created signature for a required signer.
+   *
+   * An ML-DSA-44 signature is rejected unless its public key and bump derive
+   * `signer`. The signature itself is checked by
+   * {@link TransactionV2.verifySignatures}.
+   */
+  async addSignature(
+    signer: PublicKey,
+    signature: TypedSignature,
+  ): Promise<void> {
+    const message = this.#compile();
+    const index = message.signers.findIndex(key => key.equals(signer));
+    if (index < 0) {
+      throw new Error(`unknown signer: ${signer.toBase58()}`);
+    }
+    const copy = copySignature(signature);
+    await assertTypedSignatureMatchesSigner(copy, signer);
+    this.#assertUnchanged(message);
+    this.#signatures[index] = copy;
+  }
+
+  /**
+   * Verify every signature the transaction has against its message.
+   *
+   * @param requireAllSignatures Also fail when a signature is missing
+   * (default: true)
+   */
+  async verifySignatures(requireAllSignatures = true): Promise<boolean> {
+    const {bytes, signers} = this.#compile();
+    for (const [index, signer] of signers.entries()) {
+      const signature = this.#signatures[index];
+      if (signature == null) {
+        if (requireAllSignatures) {
+          return false;
+        }
+      } else if (!(await verifyTypedSignature(signature, signer, bytes))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Serialize the transaction in the v2 wire format.
+   *
+   * Throws when any required signer has not signed, as there is no wire
+   * format for a partially signed v2 transaction, or when the result exceeds
+   * {@link MAX_TRANSACTION_V2_SIZE}. It does not verify the signatures; call
+   * {@link TransactionV2.verifySignatures} first for that.
+   */
+  serialize(): Uint8Array {
+    const {bytes, signers} = this.#compile();
+    const missing = signers.filter((_, index) => !this.#signatures[index]);
+    if (missing.length > 0) {
+      throw new Error(
+        `Missing signature for signer(s) [${missing.map(key => key.toBase58()).join(', ')}]`,
+      );
+    }
+    const entries = signers.map((_, index) =>
+      encodeTypedSignature(this.#signatures[index]!),
+    );
+    const length = entries.reduce(
+      (total, entry) => total + entry.length,
+      bytes.length,
+    );
+    if (length > MAX_TRANSACTION_V2_SIZE) {
+      throw new Error(
+        `Transaction too large: ${length} > ${MAX_TRANSACTION_V2_SIZE} bytes`,
+      );
+    }
+    const wireTransaction = new Uint8Array(length);
+    wireTransaction.set(bytes);
+    let offset = bytes.length;
+    for (const entry of entries) {
+      wireTransaction.set(entry, offset);
+      offset += entry.length;
+    }
+    return wireTransaction;
+  }
+
+  /**
+   * Parse a v2 wire transaction.
+   *
+   * The result keeps the original message bytes, so signing it signs the
+   * same bytes and it serializes back to the same bytes.
+   */
+  static async from(wireTransaction: Uint8Array): Promise<TransactionV2> {
+    // Parsing awaits between entries, so it reads a copy that the caller
+    // cannot change meanwhile.
+    const wire = Uint8Array.from(wireTransaction);
+    if (wire.length > MAX_TRANSACTION_V2_SIZE) {
+      throw new Error(
+        `Transaction too large: ${wire.length} > ${MAX_TRANSACTION_V2_SIZE} bytes`,
+      );
+    }
+    if (wire[0] !== V2_VERSION_BYTE) {
+      throw new Error(
+        `Expected v2 transaction version byte 0x82 but found 0x${(wire[0] ?? 0).toString(16).padStart(2, '0')}`,
+      );
+    }
+    // The message is encoded exactly as a v1 message apart from its version
+    // byte, so the v1 decoder finds where it ends and the typed signatures
+    // begin.
+    const v1Bytes = Uint8Array.from(wire);
+    v1Bytes[0] = V1_VERSION_BYTE;
+    const [, messageLength] = MESSAGE_DECODER.read(v1Bytes, 0);
+    const message = MessageV1.deserialize(v1Bytes.subarray(0, messageLength));
+    const {numRequiredSignatures} = message.header;
+    assertSignerCount(numRequiredSignatures);
+    if (message.staticAccountKeys.length < numRequiredSignatures) {
+      throw new Error('Message has fewer addresses than required signatures');
+    }
+    const signers = message.staticAccountKeys.slice(0, numRequiredSignatures);
+
+    const signatures: TypedSignature[] = [];
+    let offset = messageLength;
+    for (const [index, signer] of signers.entries()) {
+      const [signature, next] = decodeTypedSignature(wire, offset, index);
+      await assertTypedSignatureMatchesSigner(signature, signer);
+      signatures.push(signature);
+      offset = next;
+    }
+    if (offset !== wire.length) {
+      throw new Error(
+        `Found ${wire.length - offset} trailing bytes after the typed signatures`,
+      );
+    }
+
+    // Recompiling decompiled fields can reorder accounts, so they are only
+    // compiled once a field is set, and the signatures are kept only if the
+    // recompiled bytes are identical.
+    const decompiled = TransactionMessage.decompile(message);
+    const transaction = new TransactionV2({
+      feePayer: decompiled.payerKey,
+      recentBlockhash: decompiled.recentBlockhash,
+    });
+    transaction.#instructions = decompiled.instructions;
+    transaction.#config = decompiled.transactionConfig;
+    transaction.#message = {bytes: wire.slice(0, messageLength), signers};
+    transaction.#preserved = true;
+    transaction.#signatures = signatures;
+    return transaction;
+  }
+
+  /**
+   * Makes the next `#compile` recompile the message from its fields, which
+   * discards the signatures if the bytes change.
+   */
+  #invalidate() {
+    this.#preserved = false;
+  }
+
+  /**
+   * Throws if the message is no longer `message`, so signatures made over it
+   * while awaiting are not stored against a different message.
+   */
+  #assertUnchanged(message: SignableMessage) {
+    if (this.#compile() !== message) {
+      throw new Error('Transaction changed while it was being signed');
+    }
+  }
+
+  /**
+   * Returns the message the signatures are over. A built transaction is
+   * recompiled on every call so that changes to instruction objects it holds
+   * are seen; when the bytes differ from those signed, the signatures are
+   * discarded.
+   */
+  #compile(): SignableMessage {
+    if (this.#preserved && this.#message) {
+      return this.#message;
+    }
+    if (!this.#recentBlockhash) {
+      throw new Error('Transaction recentBlockhash required');
+    }
+    if (!this.#feePayer) {
+      throw new Error('Transaction fee payer required');
+    }
+    const message = MessageV1.compile({
+      instructions: this.#instructions,
+      payerKey: this.#feePayer,
+      recentBlockhash: this.#recentBlockhash,
+      transactionConfig: this.#config,
+    });
+    const {numRequiredSignatures} = message.header;
+    assertSignerCount(numRequiredSignatures);
+    const bytes = message.serialize();
+    bytes[0] = V2_VERSION_BYTE;
+    if (!this.#message || !equalBytes(this.#message.bytes, bytes)) {
+      this.#message = {
+        bytes,
+        signers: message.staticAccountKeys.slice(0, numRequiredSignatures),
+      };
+      this.#signatures = this.#message.signers.map(() => null);
+    }
+    return this.#message;
+  }
+}
+
+async function signAll(
+  message: SignableMessage,
+  indexed: ReadonlyArray<[number, TransactionV2Signer]>,
+): Promise<Array<[number, TypedSignature]>> {
+  const signed: Array<[number, TypedSignature]> = [];
+  for (const [index, signer] of indexed) {
+    signed.push([index, await signTyped(signer, message.bytes)]);
+  }
+  return signed;
+}
+
+/**
+ * Pairs each distinct signer with the index of its address among the
+ * message's required signers, throwing for a signer that is not required.
+ */
+function resolveSigners(
+  message: SignableMessage,
+  signers: ReadonlyArray<TransactionV2Signer>,
+): Array<[number, TransactionV2Signer]> {
+  const indexed: Array<[number, TransactionV2Signer]> = [];
+  for (const signer of signers) {
+    const address = getSignerAddress(signer);
+    const index = message.signers.findIndex(key => key.equals(address));
+    if (index < 0) {
+      throw new Error(`unknown signer: ${address.toBase58()}`);
+    }
+    if (!indexed.some(([seen]) => seen === index)) {
+      indexed.push([index, signer]);
+    }
+  }
+  return indexed;
+}
+
+function getSignerAddress(signer: TransactionV2Signer): PublicKey {
+  return signer instanceof MlDsa44Keypair
+    ? signer.signerAddress
+    : signer.publicKey;
+}
+
+async function signTyped(
+  signer: TransactionV2Signer,
+  message: Uint8Array,
+): Promise<TypedSignature> {
+  if (signer instanceof MlDsa44Keypair) {
+    return {
+      bump: signer.bump,
+      mlDsaPublicKey: signer.mlDsaPublicKey,
+      scheme: 'ml-dsa-44',
+      signature: signer.signBytes(message),
+    };
+  }
+  const signature = Uint8Array.from(
+    await signer.signBytes(Uint8Array.from(message)),
+  );
+  assertLength(signature, ED25519_SIGNATURE_LENGTH, 'Ed25519 signature');
+  return {scheme: 'ed25519', signature};
+}
+
+function assertSignerCount(count: number) {
+  if (count < 1 || count > MAX_SIGNERS) {
+    throw new Error(
+      `v2 transactions require 1 to ${MAX_SIGNERS} signers but found ${count}`,
+    );
+  }
+}
+
+function assertLength(bytes: Uint8Array, length: number, name: string) {
+  if (bytes.length !== length) {
+    throw new Error(
+      `${name} must be ${length} bytes but found ${bytes.length}`,
+    );
+  }
+}
+
+/**
+ * Checks the sizes of a typed signature and, for ML-DSA-44, that its public
+ * key and bump derive the signer's address.
+ */
+async function assertTypedSignatureMatchesSigner(
+  signature: TypedSignature,
+  signer: PublicKey,
+) {
+  if (signature.scheme === 'ed25519') {
+    assertLength(
+      signature.signature,
+      ED25519_SIGNATURE_LENGTH,
+      'Ed25519 signature',
+    );
+    return;
+  }
+  assertLength(
+    signature.mlDsaPublicKey,
+    ML_DSA_44_PUBLIC_KEY_LENGTH,
+    'ML-DSA-44 public key',
+  );
+  assertLength(
+    signature.signature,
+    ML_DSA_44_SIGNATURE_LENGTH,
+    'ML-DSA-44 signature',
+  );
+  if (
+    !Number.isInteger(signature.bump) ||
+    signature.bump < 0 ||
+    signature.bump > 255
+  ) {
+    throw new Error(`Invalid bump ${signature.bump}`);
+  }
+  let derived: PublicKey | undefined;
+  try {
+    derived = await createMlDsa44SignerAddress(
+      signature.mlDsaPublicKey,
+      signature.bump,
+    );
+  } catch {
+    // An on-curve derivation is not a typed signer address.
+  }
+  if (!derived?.equals(signer)) {
+    throw new Error(
+      `ML-DSA-44 public key and bump ${signature.bump} do not derive signer ${signer.toBase58()}`,
+    );
+  }
+}
+
+async function verifyTypedSignature(
+  signature: TypedSignature,
+  signer: PublicKey,
+  message: Uint8Array,
+): Promise<boolean> {
+  if (signature.scheme === 'ml-dsa-44') {
+    return ml_dsa44.verify(
+      signature.signature,
+      message,
+      signature.mlDsaPublicKey,
+    );
+  }
+  try {
+    return await signer.verifySignature(signature.signature, message);
+  } catch {
+    // WebCrypto refuses to import an address that is not a curve point.
+    return false;
+  }
+}
+
+function encodeTypedSignature(signature: TypedSignature): Uint8Array {
+  if (signature.scheme === 'ed25519') {
+    const entry = new Uint8Array(ED25519_ENTRY_LENGTH);
+    entry[0] = ED25519_SCHEME;
+    entry.set(signature.signature, 1);
+    return entry;
+  }
+  const entry = new Uint8Array(ML_DSA_44_ENTRY_LENGTH);
+  entry[0] = ML_DSA_44_SCHEME;
+  entry[1] = signature.bump;
+  entry.set(signature.mlDsaPublicKey, 2);
+  entry.set(signature.signature, 2 + ML_DSA_44_PUBLIC_KEY_LENGTH);
+  return entry;
+}
+
+function decodeTypedSignature(
+  bytes: Uint8Array,
+  offset: number,
+  index: number,
+): [TypedSignature, number] {
+  const scheme = bytes[offset];
+  const entryLength =
+    scheme === ED25519_SCHEME
+      ? ED25519_ENTRY_LENGTH
+      : scheme === ML_DSA_44_SCHEME
+        ? ML_DSA_44_ENTRY_LENGTH
+        : undefined;
+  if (scheme === undefined) {
+    throw new Error(`Typed signature ${index} is missing`);
+  }
+  if (entryLength === undefined) {
+    throw new Error(
+      `Typed signature ${index} has unknown signature scheme 0x${scheme.toString(16).padStart(2, '0')}`,
+    );
+  }
+  const end = offset + entryLength;
+  if (end > bytes.length) {
+    throw new Error(`Typed signature ${index} is truncated`);
+  }
+  if (scheme === ED25519_SCHEME) {
+    return [{scheme: 'ed25519', signature: bytes.slice(offset + 1, end)}, end];
+  }
+  const publicKeyStart = offset + 2;
+  const signatureStart = publicKeyStart + ML_DSA_44_PUBLIC_KEY_LENGTH;
+  return [
+    {
+      bump: bytes[offset + 1]!,
+      mlDsaPublicKey: bytes.slice(publicKeyStart, signatureStart),
+      scheme: 'ml-dsa-44',
+      signature: bytes.slice(signatureStart, end),
+    },
+    end,
+  ];
+}
+
+function copySignature(signature: TypedSignature): TypedSignature {
+  return signature.scheme === 'ed25519'
+    ? {scheme: 'ed25519', signature: Uint8Array.from(signature.signature)}
+    : {
+        bump: signature.bump,
+        mlDsaPublicKey: Uint8Array.from(signature.mlDsaPublicKey),
+        scheme: 'ml-dsa-44',
+        signature: Uint8Array.from(signature.signature),
+      };
+}
+
+function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return (
+    left.length === right.length &&
+    left.every((byte, index) => byte === right[index])
+  );
+}
