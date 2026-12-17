@@ -95,5 +95,21 @@ for (const [scheme, noble] of NOBLE_SIGNERS) {
 
       expect(noble.verify(signature, message, publicKey)).toBe(true);
     }, 30_000);
+
+    it.runIf(scheme.maxContextLength > 0)(
+      'produces signatures noble verifies with the same context',
+      async () => {
+        const {publicKey, secretKey} = await scheme.generateKeyPair(seed);
+        const context = new TextEncoder().encode('context');
+
+        const signature = await scheme.sign(message, secretKey, context);
+
+        expect(noble.verify(signature, message, publicKey, {context})).toBe(
+          true,
+        );
+        expect(noble.verify(signature, message, publicKey)).toBe(false);
+      },
+      30_000,
+    );
   });
 }

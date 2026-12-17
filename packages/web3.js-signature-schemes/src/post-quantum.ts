@@ -10,13 +10,25 @@ import {createSignatureScheme, type SignatureScheme} from './scheme.js';
 
 type Lengths = Pick<
   SignatureScheme,
-  'publicKeyLength' | 'secretKeyLength' | 'seedLength' | 'signatureLength'
+  | 'maxContextLength'
+  | 'publicKeyLength'
+  | 'secretKeyLength'
+  | 'seedLength'
+  | 'signatureLength'
 >;
 
 /**
- * Adapt a `@noble/post-quantum` signer. Signing uses the signer's defaults:
- * fresh randomness in every signature and, where the algorithm has one, an
- * empty context string.
+ * Noble options for `context`. An empty context is left out, as signers
+ * without context strings reject the option even when it is empty.
+ */
+function contextOption(context: Uint8Array): {context?: Uint8Array} {
+  return context.length === 0 ? {} : {context};
+}
+
+/**
+ * Adapt a `@noble/post-quantum` signer. Signing mixes fresh randomness into
+ * every signature. A non-empty context string is passed to the signer, so
+ * `maxContextLength` must be zero for a signer that takes none.
  */
 function fromNoble(
   name: string,
@@ -27,9 +39,10 @@ function fromNoble(
     name,
     ...lengths,
     deriveKeyPair: seed => signer.keygen(seed),
-    sign: (message, secretKey) => signer.sign(message, secretKey),
-    verify: (signature, message, publicKey) =>
-      signer.verify(signature, message, publicKey),
+    sign: (message, secretKey, context) =>
+      signer.sign(message, secretKey, contextOption(context)),
+    verify: (signature, message, publicKey, context) =>
+      signer.verify(signature, message, publicKey, contextOption(context)),
   });
 }
 
@@ -45,6 +58,7 @@ export const FALCON_512 = /* @__PURE__ */ fromNoble(
   'falcon-512',
   falcon512padded,
   {
+    maxContextLength: 0,
     publicKeyLength: 897,
     secretKeyLength: 1281,
     seedLength: 48,
@@ -54,6 +68,7 @@ export const FALCON_512 = /* @__PURE__ */ fromNoble(
 
 /** ML-DSA-44 (FIPS 204), a lattice-based scheme. */
 export const ML_DSA_44 = /* @__PURE__ */ fromNoble('ml-dsa-44', ml_dsa44, {
+  maxContextLength: 255,
   publicKeyLength: 1312,
   secretKeyLength: 2560,
   seedLength: 32,
@@ -68,6 +83,7 @@ export const SLH_DSA_SHA2_128S = /* @__PURE__ */ fromNoble(
   'slh-dsa-sha2-128s',
   slh_dsa_sha2_128s,
   {
+    maxContextLength: 255,
     publicKeyLength: 32,
     secretKeyLength: 64,
     seedLength: 48,
@@ -83,6 +99,7 @@ export const SLH_DSA_SHA2_128F = /* @__PURE__ */ fromNoble(
   'slh-dsa-sha2-128f',
   slh_dsa_sha2_128f,
   {
+    maxContextLength: 255,
     publicKeyLength: 32,
     secretKeyLength: 64,
     seedLength: 48,
