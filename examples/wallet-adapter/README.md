@@ -6,6 +6,8 @@ It exercises the connect/disconnect/modal/multi buttons, the AutoConnect and net
 
 ```shell
 pnpm install
+pnpm --filter @solana/web3.js compile:typedefs
+pnpm --filter @solana/web3.js compile:js
 pnpm --filter @solana/wallet-adapter compile:js
 pnpm --filter @solana/wallet-adapter-example dev
 ```
