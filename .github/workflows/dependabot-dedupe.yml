@@ -1,0 +1,17 @@
+name: Dependabot dedupe
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: [pnpm-lock.yaml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dependabot-dedupe-${{ github.event.pull_request.number }}-${{ github.actor }}
+  cancel-in-progress: true
+
+jobs:
+  dedupe:
+    uses: solana-foundation/github-workflows/.github/workflows/dependabot-dedupe.yml@1f7323eeafed603adda4a2ba05bd5fa468682429 # main
