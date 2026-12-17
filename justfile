@@ -7,9 +7,9 @@ alias b := build
 alias t := test
 alias f := fmt
 
-# Default: format, lint, typecheck, build, unit test
+# Default: format, build, lint, typecheck, unit test
 [group('build')]
-default: fmt lint typecheck build test
+default: fmt build lint typecheck test
 
 # ******************************************************************************
 # Setup
@@ -63,7 +63,7 @@ dev package=pkg:
 
 # Serve the wallet-adapter demo app on a local dev server
 [group('build')]
-adapter-example: build-js
+adapter-example: build
     pnpm --filter @solana/wallet-adapter-example run dev
 
 # Write an agent-browser init script for the test wallet (see packages/test-wallet)
@@ -118,7 +118,7 @@ test-package package=pkg:
 
 # Smoke-test the built bundles (requires build first)
 [group('test')]
-test-smoke: build-js
+test-smoke: build
     pnpm run test:smoke
 
 # Run integration tests against an already-running validator on :8899
@@ -140,7 +140,7 @@ examples-live:
 
 # Pack the workspace packages and install them into a fresh npm app to prove peer ranges resolve
 [group('test')]
-test-install: build-js
+test-install: build
     pnpm --filter @solana/wallet-adapter run test:install
 
 # Everything CI runs on a pull request. Mirrors the GitHub workflow: the
@@ -150,7 +150,7 @@ test-install: build-js
 ci: validator-install
     #!/usr/bin/env bash
     set -euo pipefail
-    just _with-validator just fmt build-typedefs lint build-js typecheck docs test-smoke test test-install test-live
+    just _with-validator just fmt build-typedefs build-js lint typecheck docs test-smoke test test-install test-live
 
 # Run a command with a fresh test validator on :8899, killing it afterwards
 _with-validator +cmd:
