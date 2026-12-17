@@ -54,7 +54,6 @@
     "@solana/web3.js": "^3.2.0"
   },
   "devDependencies": {
-    "@noble/post-quantum": "^0.7.1",
     "@solana/web3.js": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
