@@ -12,10 +12,12 @@ import {ML_DSA_44} from '@solana/web3.js-signature-schemes';
 import {beforeAll, describe, expect, it} from 'vitest';
 
 import {
+  DEFAULT_TRANSACTION_V2_SIZE_LIMIT,
   type Ed25519Signer,
-  MAX_TRANSACTION_V2_SIZE,
   MlDsa44Keypair,
+  TRANSACTION_V2_SIZE_LIMITS,
   TransactionV2,
+  type TransactionV2SizeLimit,
 } from '../index.js';
 
 const RECENT_BLOCKHASH = new PublicKey(
@@ -781,7 +783,7 @@ describe('TransactionV2', () => {
     });
 
     it('wire bytes over the size limit', async () => {
-      const wire = new Uint8Array(MAX_TRANSACTION_V2_SIZE + 1);
+      const wire = new Uint8Array(DEFAULT_TRANSACTION_V2_SIZE_LIMIT + 1);
       wire[0] = 0x82;
 
       await expect(TransactionV2.from(wire)).rejects.toThrow(
@@ -1003,33 +1005,151 @@ describe('TransactionV2', () => {
   });
 
   describe('size limit', () => {
-    async function twoMlDsaSigners(memoLength: number) {
-      return await buildSigned(
-        mlDsaPayer.signerAddress,
-        [mlDsaPayer, mlDsaCosigner],
-        transfer(mlDsaPayer.signerAddress),
-        memo(mlDsaCosigner.signerAddress, new Uint8Array(memoLength)),
+    let mlDsaThirdSigner: MlDsa44Keypair;
+
+    beforeAll(async () => {
+      mlDsaThirdSigner = await MlDsa44Keypair.fromSeed(
+        new Uint8Array(32).fill(5),
       );
-    }
-
-    it('fits two ML-DSA-44 signers with a 724-byte message', async () => {
-      const unpadded = (await twoMlDsaSigners(0)).serializeMessage().length;
-      const transaction = await twoMlDsaSigners(724 - unpadded);
-
-      const wire = transaction.serialize();
-
-      expect(transaction.serializeMessage()).toHaveLength(724);
-      expect(wire).toHaveLength(MAX_TRANSACTION_V2_SIZE);
-      expect((await TransactionV2.from(wire)).serialize()).toEqual(wire);
     });
 
-    it('rejects two ML-DSA-44 signers with a 725-byte message', async () => {
-      const unpadded = (await twoMlDsaSigners(0)).serializeMessage().length;
-      const transaction = await twoMlDsaSigners(725 - unpadded);
+    /**
+     * A transaction that the first of `signerCount` ML-DSA-44 signers pays
+     * for, signed by all of them, whose message a memo pads to
+     * `messageLength` bytes.
+     */
+    async function mlDsaSigned(
+      signerCount: number,
+      messageLength: number,
+      sizeLimit?: TransactionV2SizeLimit,
+    ) {
+      const signers = [mlDsaPayer, mlDsaCosigner, mlDsaThirdSigner].slice(
+        0,
+        signerCount,
+      );
+      const build = (memoLength: number) =>
+        new TransactionV2({
+          feePayer: mlDsaPayer.signerAddress,
+          recentBlockhash: RECENT_BLOCKHASH,
+          sizeLimit,
+        })
+          .add(
+            transfer(mlDsaPayer.signerAddress),
+            ...signers.map((signer, index) =>
+              memo(
+                signer.signerAddress,
+                new Uint8Array(index === 0 ? memoLength : 0),
+              ),
+            ),
+          )
+          .setConfig({computeUnitLimit: 300_000});
+      const unpadded = build(0).serializeMessage().length;
+      const transaction = build(messageLength - unpadded);
+      await transaction.sign(...signers);
+      return transaction;
+    }
+
+    it('defaults to 8,192 bytes', () => {
+      const transaction = new TransactionV2();
+
+      expect(transaction.sizeLimit).toBe(8192);
+      expect(DEFAULT_TRANSACTION_V2_SIZE_LIMIT).toBe(8192);
+    });
+
+    it('lists the allowed limits in a frozen array', () => {
+      expect(TRANSACTION_V2_SIZE_LIMITS).toEqual([4096, 8192, 12288]);
+      expect(Object.isFrozen(TRANSACTION_V2_SIZE_LIMITS)).toBe(true);
+    });
+
+    it.each([
+      [1, 362, 4096],
+      [2, 724, 8192],
+      [3, 1086, 12288],
+    ] as const)(
+      'fits %i ML-DSA-44 signer(s) with a %i-byte message in %i bytes',
+      async (signerCount, messageLength, sizeLimit) => {
+        const transaction = await mlDsaSigned(
+          signerCount,
+          messageLength,
+          sizeLimit,
+        );
+
+        const wire = transaction.serialize();
+
+        expect(transaction.serializeMessage()).toHaveLength(messageLength);
+        expect(wire).toHaveLength(sizeLimit);
+        expect(
+          (await TransactionV2.from(wire, {sizeLimit})).serialize(),
+        ).toEqual(wire);
+      },
+    );
+
+    it.each([
+      [1, 363, 4096],
+      [2, 725, 8192],
+      [3, 1087, 12288],
+    ] as const)(
+      'rejects %i ML-DSA-44 signer(s) with a %i-byte message in %i bytes',
+      async (signerCount, messageLength, sizeLimit) => {
+        const transaction = await mlDsaSigned(
+          signerCount,
+          messageLength,
+          sizeLimit,
+        );
+
+        expect(() => transaction.serialize()).toThrow(
+          `Transaction too large: ${sizeLimit + 1} > ${sizeLimit} bytes`,
+        );
+      },
+    );
+
+    it('applies the default limit when serializing without one', async () => {
+      const transaction = await mlDsaSigned(2, 725);
 
       expect(() => transaction.serialize()).toThrow(
         'Transaction too large: 8193 > 8192 bytes',
       );
     });
+
+    it('parses with the limit it is given and keeps it', async () => {
+      const wire = (await mlDsaSigned(2, 725, 12288)).serialize();
+
+      const decoded = await TransactionV2.from(wire, {sizeLimit: 12288});
+
+      expect(decoded.sizeLimit).toBe(12288);
+      expect(decoded.serialize()).toEqual(wire);
+      await expect(TransactionV2.from(wire)).rejects.toThrow(
+        'Transaction too large: 8193 > 8192 bytes',
+      );
+    });
+
+    it('rejects wire bytes over the limit it parses with', async () => {
+      const wire = (await mlDsaSigned(1, 363, 8192)).serialize();
+
+      await expect(TransactionV2.from(wire, {sizeLimit: 4096})).rejects.toThrow(
+        'Transaction too large: 4097 > 4096 bytes',
+      );
+    });
+
+    it.each([1232, 5000, 16384])(
+      'rejects a size limit of %i',
+      async sizeLimit => {
+        const message =
+          'Transaction size limit must be one of 4096, 8192, 12288 but found ' +
+          sizeLimit;
+
+        expect(
+          () =>
+            new TransactionV2({
+              sizeLimit: sizeLimit as TransactionV2SizeLimit,
+            }),
+        ).toThrow(message);
+        await expect(
+          TransactionV2.from(new Uint8Array(0), {
+            sizeLimit: sizeLimit as TransactionV2SizeLimit,
+          }),
+        ).rejects.toThrow(message);
+      },
+    );
   });
 });

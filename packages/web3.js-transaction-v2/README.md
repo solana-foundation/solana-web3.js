@@ -156,9 +156,13 @@ const status = result.value[0]; // null until the cluster has seen it
 
 Validators accept any bump that derives an off-curve signer address, and so does `TransactionV2.from`. Wallets should use the canonical bump so funds are not split across addresses, but the derivation itself may change.
 
-### Size cap
+### Size limit
 
-`MAX_TRANSACTION_V2_SIZE` is 8,192 bytes, the limit SIMD-0742 proposes; two ML-DSA-44 signers leave 724 bytes for the message and any Ed25519 signatures. web3.js's `sendRawTransaction` only base64-encodes the bytes and applies no size or version check. The reference RPC admits up to 8,192 bytes for a v2 transaction, while stock Agave RPC caps v1 and later transactions at 4,096 bytes.
+A `TransactionV2` has a `sizeLimit` of 4,096, 8,192 or 12,288 bytes, set with `new TransactionV2({sizeLimit})` or `TransactionV2.from(bytes, {sizeLimit})`; any other value throws. `serialize()` and `from` throw for a transaction larger than its limit. The default, `DEFAULT_TRANSACTION_V2_SIZE_LIMIT`, is 8,192, the limit SIMD-0742 proposes.
+
+The reference validator caps v1 and v2 transactions at 4,096 bytes, or at 8,192 bytes once SIMD-0742's `increase_tx_v1_size_limit` feature (`8KTXNkRZFexjDHadwxurDbhuchNWptwkzPxVTgVDCMy9`) is active. Its RPC rejects a larger transaction with `decoded data too large: N bytes (max: M bytes)`, even with `skipPreflight`, and admits more than 1,232 bytes only in base64-encoded input. web3.js's `sendRawTransaction` sends base64 and applies no size or version check of its own, so set `sizeLimit` to the cluster's limit to catch an oversized transaction before sending it.
+
+One ML-DSA-44 signer within 4,096 bytes leaves 362 bytes for the message and any Ed25519 signatures. Two ML-DSA-44 signers need at least the 8,192-byte limit, which leaves them 724 bytes.
 
 ## Out of scope
 

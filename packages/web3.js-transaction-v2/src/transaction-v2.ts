@@ -16,11 +16,18 @@ import {
   MlDsa44Keypair,
 } from './ml-dsa-44-keypair.js';
 
+/** A maximum size in bytes that a serialized v2 transaction may have. */
+export type TransactionV2SizeLimit = 4096 | 8192 | 12288;
+
+/** Every value {@link TransactionV2SizeLimit} allows. */
+export const TRANSACTION_V2_SIZE_LIMITS: ReadonlyArray<TransactionV2SizeLimit> =
+  /* @__PURE__ */ Object.freeze([4096, 8192, 12288]);
+
 /**
- * Maximum size in bytes of a serialized v2 transaction: the 8,192-byte
- * transaction size limit proposed by SIMD-0742.
+ * The size limit of a {@link TransactionV2} that sets none: the 8,192 bytes
+ * SIMD-0742 proposes.
  */
-export const MAX_TRANSACTION_V2_SIZE = 8192;
+export const DEFAULT_TRANSACTION_V2_SIZE_LIMIT: TransactionV2SizeLimit = 8192;
 
 const MAX_SIGNERS = 12;
 const V1_VERSION_BYTE = 0x81;
@@ -68,6 +75,11 @@ export type TransactionV2Ctor = {
   feePayer?: PublicKey;
   /** A recent blockhash */
   recentBlockhash?: Blockhash;
+  /**
+   * Maximum size in bytes of the serialized transaction (default:
+   * {@link DEFAULT_TRANSACTION_V2_SIZE_LIMIT})
+   */
+  sizeLimit?: TransactionV2SizeLimit;
 };
 
 /** A serialized v2 message and the addresses of its required signers. */
@@ -104,10 +116,21 @@ export class TransactionV2 {
    */
   #preserved = false;
   #signatures: Array<TypedSignature | null> = [];
+  readonly #sizeLimit: TransactionV2SizeLimit;
 
+  /**
+   * @throws if `opts.sizeLimit` is not one of
+   * {@link TRANSACTION_V2_SIZE_LIMITS}.
+   */
   constructor(opts?: TransactionV2Ctor) {
+    this.#sizeLimit = toSizeLimit(opts?.sizeLimit);
     this.#feePayer = opts?.feePayer;
     this.#recentBlockhash = opts?.recentBlockhash;
+  }
+
+  /** Maximum size in bytes of the serialized transaction */
+  get sizeLimit(): TransactionV2SizeLimit {
+    return this.#sizeLimit;
   }
 
   /** The transaction fee payer */
@@ -287,7 +310,7 @@ export class TransactionV2 {
    *
    * Throws when any required signer has not signed, as there is no wire
    * format for a partially signed v2 transaction, or when the result exceeds
-   * {@link MAX_TRANSACTION_V2_SIZE}. It does not verify the signatures; call
+   * {@link TransactionV2.sizeLimit}. It does not verify the signatures; call
    * {@link TransactionV2.verifySignatures} first for that.
    */
   serialize(): Uint8Array {
@@ -305,9 +328,9 @@ export class TransactionV2 {
       (total, entry) => total + entry.length,
       bytes.length,
     );
-    if (length > MAX_TRANSACTION_V2_SIZE) {
+    if (length > this.#sizeLimit) {
       throw new Error(
-        `Transaction too large: ${length} > ${MAX_TRANSACTION_V2_SIZE} bytes`,
+        `Transaction too large: ${length} > ${this.#sizeLimit} bytes`,
       );
     }
     const wireTransaction = new Uint8Array(length);
@@ -325,14 +348,24 @@ export class TransactionV2 {
    *
    * The result keeps the original message bytes, so signing it signs the
    * same bytes and it serializes back to the same bytes.
+   *
+   * @param opts.sizeLimit Maximum size in bytes of `wireTransaction` and of
+   * the result when serialized (default:
+   * {@link DEFAULT_TRANSACTION_V2_SIZE_LIMIT})
+   * @throws if `opts.sizeLimit` is not one of
+   * {@link TRANSACTION_V2_SIZE_LIMITS}.
    */
-  static async from(wireTransaction: Uint8Array): Promise<TransactionV2> {
+  static async from(
+    wireTransaction: Uint8Array,
+    opts?: Pick<TransactionV2Ctor, 'sizeLimit'>,
+  ): Promise<TransactionV2> {
+    const sizeLimit = toSizeLimit(opts?.sizeLimit);
     // Parsing awaits between entries, so it reads a copy that the caller
     // cannot change meanwhile.
     const wire = Uint8Array.from(wireTransaction);
-    if (wire.length > MAX_TRANSACTION_V2_SIZE) {
+    if (wire.length > sizeLimit) {
       throw new Error(
-        `Transaction too large: ${wire.length} > ${MAX_TRANSACTION_V2_SIZE} bytes`,
+        `Transaction too large: ${wire.length} > ${sizeLimit} bytes`,
       );
     }
     if (wire[0] !== V2_VERSION_BYTE) {
@@ -375,6 +408,7 @@ export class TransactionV2 {
     const transaction = new TransactionV2({
       feePayer: decompiled.payerKey,
       recentBlockhash: decompiled.recentBlockhash,
+      sizeLimit,
     });
     transaction.#instructions = decompiled.instructions;
     transaction.#config = decompiled.transactionConfig;
@@ -495,6 +529,20 @@ async function signTyped(
   );
   assertLength(signature, ED25519_SIGNATURE_LENGTH, 'Ed25519 signature');
   return {scheme: 'ed25519', signature};
+}
+
+function toSizeLimit(sizeLimit: number | undefined): TransactionV2SizeLimit {
+  if (sizeLimit === undefined) {
+    return DEFAULT_TRANSACTION_V2_SIZE_LIMIT;
+  }
+  if (
+    !(TRANSACTION_V2_SIZE_LIMITS as ReadonlyArray<number>).includes(sizeLimit)
+  ) {
+    throw new Error(
+      `Transaction size limit must be one of ${TRANSACTION_V2_SIZE_LIMITS.join(', ')} but found ${sizeLimit}`,
+    );
+  }
+  return sizeLimit as TransactionV2SizeLimit;
 }
 
 function assertSignerCount(count: number) {
