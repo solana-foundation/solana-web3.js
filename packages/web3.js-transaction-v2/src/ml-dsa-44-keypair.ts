@@ -109,8 +109,9 @@ export class MlDsa44Keypair {
         `ML-DSA-44 seed must be ${SEED_LENGTH} bytes but found ${seed.length}`,
       );
     }
+    const seedBytes = Uint8Array.from(seed);
     const xi = await sha256(
-      Uint8Array.from([...KEY_DERIVATION_PREFIX, ...seed]),
+      Uint8Array.from([...KEY_DERIVATION_PREFIX, ...seedBytes]),
     );
     const {publicKey, secretKey} = ml_dsa44.keygen(xi);
     const [signerAddress, bump] = await PublicKey.findProgramAddress(
@@ -118,7 +119,7 @@ export class MlDsa44Keypair {
       SystemProgram.programId,
     );
     return new MlDsa44Keypair(
-      Uint8Array.from(seed),
+      seedBytes,
       publicKey,
       secretKey,
       signerAddress,

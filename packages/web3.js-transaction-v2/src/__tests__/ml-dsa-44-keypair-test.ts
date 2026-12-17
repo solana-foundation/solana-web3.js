@@ -113,6 +113,16 @@ describe('MlDsa44Keypair', () => {
     expect(restored.signerAddress.equals(generated.signerAddress)).toBe(true);
   });
 
+  it('stores the seed it derived from when the input changes while deriving', async () => {
+    const input = Uint8Array.from(seed);
+
+    const pending = MlDsa44Keypair.fromSeed(input);
+    input.fill(0);
+    const keypair = await pending;
+
+    expect(keypair.seed).toEqual(seed);
+  });
+
   it('rejects a seed that is not 32 bytes', async () => {
     await expect(MlDsa44Keypair.fromSeed(new Uint8Array(31))).rejects.toThrow(
       'ML-DSA-44 seed must be 32 bytes but found 31',
