@@ -11,7 +11,10 @@
     "noImplicitReturns": true,
     "outDir": "lib",
     "paths": {
-      "@solana/web3.js": ["./src/index.ts"]
+      "@solana/web3.js": ["./src/index.ts"],
+      "@solana/web3.js-signature-schemes": [
+        "../web3.js-signature-schemes/src/index.ts"
+      ]
     },
     "rootDir": "..",
     "strict": true,

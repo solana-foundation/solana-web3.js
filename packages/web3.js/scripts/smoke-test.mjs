@@ -115,7 +115,7 @@ for (const {entry, kind} of loadable) {
     console.log(`ok   ${entry} (exports, signing, serialization)`);
 
     if (process.env.WEB3JS_EXPERIMENTAL) {
-      const {ED25519, ML_DSA_44} = mod;
+      const {ED25519, ML_DSA_44, MlDsa44Keypair, TransactionV2} = mod;
       assert.equal(
         await ED25519.verify(signature, message, signer.publicKey.toBytes()),
         true,
@@ -126,6 +126,20 @@ for (const {entry, kind} of loadable) {
         await ML_DSA_44.verify(mlDsaSignature, message, keys.publicKey),
         true,
       );
+      const payer = await MlDsa44Keypair.fromSeed(new Uint8Array(32).fill(2));
+      const transactionV2 = new TransactionV2({
+        feePayer: payer.signerAddress,
+        recentBlockhash: '11111111111111111111111111111111',
+      }).add(
+        SystemProgram.transfer({
+          fromPubkey: payer.signerAddress,
+          toPubkey: signer.publicKey,
+          lamports: 1,
+        }),
+      );
+      await transactionV2.sign(payer);
+      const decoded = await TransactionV2.from(transactionV2.serialize());
+      assert.equal(await decoded.verifySignatures(), true);
       console.log(`ok   ${entry} (experimental exports)`);
     }
   } catch (err) {

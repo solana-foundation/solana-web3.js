@@ -4,9 +4,19 @@ Experimental v2 transactions with typed signers ([SIMD-0759](https://github.com/
 
 ## Status
 
-This package is private and will not be published. SIMD-0759 has status Idea, so the wire format, address derivation and limits may change. It exists to test against clusters that run a SIMD-0759 implementation.
+This package is private and not published on its own. SIMD-0759 has status Idea, so the wire format, address derivation and limits may change. It exists to test against clusters that run a SIMD-0759 implementation.
 
 A Rust reference implementation exists in [`blueshift-gg/solana-sdk`](https://github.com/blueshift-gg/solana-sdk) (branch `transaction-v2`) and [`blueshift-gg/agave`](https://github.com/blueshift-gg/agave) (branch `typed-signers-v2`). The tests include its seed-to-address and v2 message vectors. Nothing here has been run against a live cluster.
+
+## Experimental build of `@solana/web3.js`
+
+Building `@solana/web3.js` with `WEB3JS_EXPERIMENTAL=1` set bundles this package and `@solana/web3.js-signature-schemes` into its entry point, as the `experimental` snapshots on npm are. That build exports everything here from the root alongside the regular API:
+
+```ts
+import {Connection, MlDsa44Keypair, TransactionV2} from '@solana/web3.js';
+```
+
+Without the variable, `@solana/web3.js` builds without any of this package.
 
 ## Usage
 
