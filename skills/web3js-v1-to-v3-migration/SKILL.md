@@ -83,6 +83,7 @@ Search for removed APIs and signatures before chasing softer type churn:
 - `getRecentBlockhash`
 - `getRecentBlockhashAndContext`
 - `getFeeCalculatorForBlockhash`
+- `httpAgent` in `ConnectionConfig` (pass a custom `fetch` instead)
 
 ### 3. Migrate key and address handling
 
@@ -102,6 +103,7 @@ Find call sites that previously assumed sync behavior for signature verification
 
 - The `Keypair` constructor is no longer public — `new Keypair(...)` will fail to typecheck. Replace it with `await Keypair.generate()` (or `await Keypair.fromSecretKey(...)` / `await Keypair.fromSeed(...)` when reconstructing from existing bytes).
 - Add `await` to current async methods: `transaction.sign(...)`, `transaction.partialSign(...)`, and `versionedTransaction.sign(...)`.
+- TypeScript does not flag a missing `await` on these calls. An unawaited `versionedTransaction.sign(...)` typechecks, and a following `serialize()` returns a transaction with an all-zero signature that only fails when sent. Enable the type-aware [`no-floating-promises`](https://typescript-eslint.io/rules/no-floating-promises/) lint rule (typescript-eslint, or oxlint's `typescript/no-floating-promises`) to find them.
 - Prefer Kit-compatible signer APIs when integrating with Kit, Kit Plugins, Codama-generated clients, browser wallets, ledgers, or custom signing systems. `Keypair` provides `signMessages(...)`, `signTransactions(...)`, and `keyPair`, and implements Kit's `KeyPairSigner` interface so it can be passed directly to Kit APIs that accept a `TransactionSigner` or `KeyPairSigner`.
 - Pass any Kit `TransactionPartialSigner` (including the web3.js `Signer` type, `MessagePartialSigner & TransactionPartialSigner`) directly to web3.js transaction signing APIs instead of adapting them through noop signers only to satisfy legacy types.
 - Do not assume every Kit `TransactionSigner` can sign a web3.js transaction. Transaction signing APIs accept any Kit `TransactionPartialSigner` and only ever call `signTransactions`; the exported `Signer` type, `MessagePartialSigner & TransactionPartialSigner` (what `Keypair` provides), satisfies it, while message-only signers are rejected. Sending-only, modifying-only, or message-only signers need a boundary that understands those behaviors. Custom signers that only expose an ad-hoc `signBytes(...)` function should implement Kit's `TransactionPartialSigner` shape rather than relying on a bespoke web3.js byte-signer interface.
@@ -227,6 +229,7 @@ After each migration slice, run the narrowest test or smoke check that exercises
 ## Common Failure Modes
 
 - A migration updates imports but misses behavior changes, especially async transaction APIs and default commitment changes.
+- A `sign(...)` call left without `await` still passes the typecheck, so a `VersionedTransaction` is serialized and sent with all-zero signatures.
 - `bigint` values leak into code that expects `number`, causing subtle comparison, sort, serialization, or schema bugs.
 - `JSON.stringify(...)` or fixture helpers crash on `bigint` because migration work stopped at compile-time fixes.
 - Tests continue passing against mocks while live or integration flows still depend on old `finalized` defaults.
