@@ -1,4 +1,3 @@
-import {ml_dsa44} from '@noble/post-quantum/ml-dsa.js';
 import {getCompiledTransactionMessageDecoder} from '@solana/kit';
 import {
   type Blockhash,
@@ -9,6 +8,7 @@ import {
   TransactionMessage,
   type V1TransactionConfig,
 } from '@solana/web3.js';
+import {ML_DSA_44} from '@solana/web3.js-signature-schemes';
 
 import {
   createMlDsa44SignerAddress,
@@ -27,11 +27,9 @@ const V1_VERSION_BYTE = 0x81;
 const V2_VERSION_BYTE = 0x82;
 const ED25519_SCHEME = 0x00;
 const ED25519_SIGNATURE_LENGTH = 64;
-const ML_DSA_44_PUBLIC_KEY_LENGTH = 1312;
-const ML_DSA_44_SIGNATURE_LENGTH = 2420;
 const ED25519_ENTRY_LENGTH = 1 + ED25519_SIGNATURE_LENGTH;
 const ML_DSA_44_ENTRY_LENGTH =
-  1 + 1 + ML_DSA_44_PUBLIC_KEY_LENGTH + ML_DSA_44_SIGNATURE_LENGTH;
+  1 + 1 + ML_DSA_44.publicKeyLength + ML_DSA_44.signatureLength;
 
 const MESSAGE_DECODER = getCompiledTransactionMessageDecoder();
 
@@ -487,7 +485,7 @@ async function signTyped(
       bump: signer.bump,
       mlDsaPublicKey: signer.mlDsaPublicKey,
       scheme: 'ml-dsa-44',
-      signature: signer.signBytes(message),
+      signature: await signer.signBytes(message),
     };
   }
   const signature = Uint8Array.from(
@@ -531,12 +529,12 @@ async function assertTypedSignatureMatchesSigner(
   }
   assertLength(
     signature.mlDsaPublicKey,
-    ML_DSA_44_PUBLIC_KEY_LENGTH,
+    ML_DSA_44.publicKeyLength,
     'ML-DSA-44 public key',
   );
   assertLength(
     signature.signature,
-    ML_DSA_44_SIGNATURE_LENGTH,
+    ML_DSA_44.signatureLength,
     'ML-DSA-44 signature',
   );
   if (
@@ -568,7 +566,7 @@ async function verifyTypedSignature(
   message: Uint8Array,
 ): Promise<boolean> {
   if (signature.scheme === 'ml-dsa-44') {
-    return ml_dsa44.verify(
+    return await ML_DSA_44.verify(
       signature.signature,
       message,
       signature.mlDsaPublicKey,
@@ -593,7 +591,7 @@ function encodeTypedSignature(signature: TypedSignature): Uint8Array {
   entry[0] = ML_DSA_44_SCHEME;
   entry[1] = signature.bump;
   entry.set(signature.mlDsaPublicKey, 2);
-  entry.set(signature.signature, 2 + ML_DSA_44_PUBLIC_KEY_LENGTH);
+  entry.set(signature.signature, 2 + ML_DSA_44.publicKeyLength);
   return entry;
 }
 
@@ -625,7 +623,7 @@ function decodeTypedSignature(
     return [{scheme: 'ed25519', signature: bytes.slice(offset + 1, end)}, end];
   }
   const publicKeyStart = offset + 2;
-  const signatureStart = publicKeyStart + ML_DSA_44_PUBLIC_KEY_LENGTH;
+  const signatureStart = publicKeyStart + ML_DSA_44.publicKeyLength;
   return [
     {
       bump: bytes[offset + 1]!,
