@@ -1,3 +1,4 @@
+import {blake3} from '@noble/hashes/blake3';
 import {
   type Blockhash,
   Keypair,
@@ -30,6 +31,9 @@ const RECIPIENT = new PublicKey(new Uint8Array(32).fill(9));
 const MEMO_PROGRAM_ID = new PublicKey(
   'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
 );
+/** Message bytes of the Rust reference v2 message vector, also sRFC 19's v2 test vector */
+const REFERENCE_V2_MESSAGE_HEX =
+  '82010001040000000404040404040404040404040404040404040404040404040404040404040404010301010101010101010101010101010101010101010101010101010101010101010202020202020202020202020202020202020202020202020202020202020202030303030303030303030303030303030303030303030303030303030303030310270000020203000001010203';
 const ED25519_ENTRY_LENGTH = 65;
 const ML_DSA_44_ENTRY_LENGTH = 3734;
 
@@ -110,6 +114,27 @@ async function findNonCanonicalSignerAddress(
   throw new Error('No non-canonical bump derives an off-curve address');
 }
 
+/** The unsigned transaction whose message is {@link REFERENCE_V2_MESSAGE_HEX}. */
+function referenceV2Transaction(): TransactionV2 {
+  const address = (byte: number) =>
+    new PublicKey(new Uint8Array(32).fill(byte));
+  return new TransactionV2({
+    feePayer: address(1),
+    recentBlockhash: address(4).toString() as Blockhash,
+  })
+    .add(
+      new TransactionInstruction({
+        data: Uint8Array.of(1, 2, 3),
+        keys: [
+          {isSigner: true, isWritable: true, pubkey: address(1)},
+          {isSigner: false, isWritable: true, pubkey: address(2)},
+        ],
+        programId: address(3),
+      }),
+    )
+    .setConfig({computeUnitLimit: 10_000});
+}
+
 async function buildSigned(
   feePayer: PublicKey,
   signers: Array<Keypair | MlDsa44Keypair>,
@@ -169,28 +194,12 @@ describe('TransactionV2', () => {
     });
 
     it('matches the Rust reference v2 message vector', () => {
-      const address = (byte: number) =>
-        new PublicKey(new Uint8Array(32).fill(byte));
-      const transaction = new TransactionV2({
-        feePayer: address(1),
-        recentBlockhash: address(4).toString() as Blockhash,
-      })
-        .add(
-          new TransactionInstruction({
-            data: Uint8Array.of(1, 2, 3),
-            keys: [
-              {isSigner: true, isWritable: true, pubkey: address(1)},
-              {isSigner: false, isWritable: true, pubkey: address(2)},
-            ],
-            programId: address(3),
-          }),
-        )
-        .setConfig({computeUnitLimit: 10_000});
+      const transaction = referenceV2Transaction();
 
       const message = transaction.serializeMessage();
 
       expect(Buffer.from(message).toString('hex')).toBe(
-        '82010001040000000404040404040404040404040404040404040404040404040404040404040404010301010101010101010101010101010101010101010101010101010101010101010202020202020202020202020202020202020202020202020202020202020202030303030303030303030303030303030303030303030303030303030303030310270000020203000001010203',
+        REFERENCE_V2_MESSAGE_HEX,
       );
     });
 
@@ -318,6 +327,87 @@ describe('TransactionV2', () => {
         messageLength + ML_DSA_44_ENTRY_LENGTH + ED25519_ENTRY_LENGTH,
       );
       expect(await transaction.verifySignatures()).toBe(true);
+    });
+  });
+
+  describe('id', () => {
+    it('matches the sRFC 19 v2 test vector', () => {
+      const transaction = referenceV2Transaction();
+
+      const id = transaction.id;
+
+      expect(Buffer.from(transaction.serializeMessage()).toString('hex')).toBe(
+        REFERENCE_V2_MESSAGE_HEX,
+      );
+      expect(id).toBe(
+        'd5fbdabcd1c7d623af43ddc21cf404e3e3ea62459c2520de5448ae318e5dac9f',
+      );
+    });
+
+    it('is the BLAKE3 hash of the prefix and the message bytes in lowercase hex', async () => {
+      const transaction = await buildSigned(
+        mlDsaPayer.signerAddress,
+        [mlDsaPayer, ed25519Cosigner],
+        transfer(mlDsaPayer.signerAddress),
+        memo(ed25519Cosigner.publicKey),
+      );
+      const expected = blake3(
+        concat(
+          new TextEncoder().encode('solana-tx-message-v1'),
+          transaction.serializeMessage(),
+        ),
+      );
+
+      const id = transaction.id;
+
+      expect(id).toMatch(/^[0-9a-f]{64}$/);
+      expect(id).toBe(Buffer.from(expected).toString('hex'));
+    });
+
+    it('is the same before and after signing and after parsing', async () => {
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(mlDsaPayer.signerAddress));
+      const unsigned = transaction.id;
+
+      await transaction.sign(mlDsaPayer);
+      const signed = transaction.id;
+      await transaction.sign(mlDsaPayer);
+      const resigned = transaction.id;
+      const parsed = (await TransactionV2.from(transaction.serialize())).id;
+
+      expect(signed).toBe(unsigned);
+      expect(resigned).toBe(unsigned);
+      expect(parsed).toBe(unsigned);
+    });
+
+    it('changes when the message changes', () => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(ed25519Payer.publicKey));
+      const before = transaction.id;
+
+      transaction.recentBlockhash = OTHER_BLOCKHASH;
+
+      expect(transaction.id).not.toBe(before);
+    });
+
+    it('throws until the fee payer and recent blockhash are set', () => {
+      const withoutBlockhash = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+      });
+      const withoutFeePayer = new TransactionV2({
+        recentBlockhash: RECENT_BLOCKHASH,
+      });
+
+      expect(() => withoutBlockhash.id).toThrow(
+        'Transaction recentBlockhash required',
+      );
+      expect(() => withoutFeePayer.id).toThrow(
+        'Transaction fee payer required',
+      );
     });
   });
 
@@ -501,6 +591,20 @@ describe('TransactionV2', () => {
         expect(decoded.serializeMessage()).toEqual(messageBytes);
         expect(decoded.serialize()).toEqual(wire);
         expect(await decoded.verifySignatures()).toBe(true);
+      });
+
+      it('has the ID of the message bytes it was read with', async () => {
+        const decoded = await TransactionV2.from(wire);
+        const expected = blake3(
+          concat(
+            new TextEncoder().encode('solana-tx-message-v1'),
+            messageBytes,
+          ),
+        );
+
+        const id = decoded.id;
+
+        expect(id).toBe(Buffer.from(expected).toString('hex'));
       });
 
       it('discards signatures when setting a field recompiles different bytes', async () => {

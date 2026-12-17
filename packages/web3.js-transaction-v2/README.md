@@ -131,9 +131,9 @@ An ML-DSA-44 signer's address is the off-curve System Program address derived fr
 
 ### Transaction ID
 
-An ML-DSA-44 signature is 2,420 bytes and randomized, so the first signature no longer identifies a transaction. This package exposes no transaction ID.
+An ML-DSA-44 signature is 2,420 bytes and randomized, so the first signature no longer identifies a transaction, and SIMD-0759 defines no ID of its own. `transaction.id` returns the ID that [sRFC 19](https://github.com/solana-foundation/SRFCs/discussions/19) (draft) defines: `BLAKE3("solana-tx-message-v1" || message bytes)`, 32 bytes, as 64 lowercase hex characters. It depends only on the message, so it is known before anyone signs and stays the same when a signer signs again. Like `message`, it throws until the fee payer and blockhash are set. The sRFC is a draft, so the hash, the hex text format and how RPC methods accept the ID may change.
 
-In the reference implementation, the ID is `BLAKE3("solana-tx-message-v1" || message bytes)`, 32 bytes. For a v2 transaction, RPC `sendTransaction` returns it as 64 lowercase hex characters, which the RPC methods `getSignatureStatuses` and `getTransaction` accept in place of a signature; `getTransaction` also needs `maxSupportedTransactionVersion`, such as 255. This is a prototype: SIMD-0759 leaves the ID to [discussion #763](https://github.com/solana-foundation/solana-improvement-documents/discussions/763), which is leaning toward a different design.
+For a v2 transaction, the reference RPC's `sendTransaction` returns this hex ID, and its `getSignatureStatuses` and `getTransaction` accept it in place of a signature; `getTransaction` also needs `maxSupportedTransactionVersion`, such as 255.
 
 `connection.sendRawTransaction` returns that hex string unchanged, but web3.js rejects it everywhere it expects a base58 signature: `connection.confirmTransaction` and `connection.getSignatureStatuses` throw before calling the RPC, and `sendAndConfirmRawTransaction` sends the transaction and then throws while confirming it. Until that changes, confirmation needs a raw JSON-RPC call:
 
@@ -143,7 +143,7 @@ const response = await fetch('<v2 cluster RPC URL>', {
     id: 1,
     jsonrpc: '2.0',
     method: 'getSignatureStatuses',
-    params: [[transactionId], {searchTransactionHistory: true}],
+    params: [[transaction.id], {searchTransactionHistory: true}],
   }),
   headers: {'content-type': 'application/json'},
   method: 'POST',

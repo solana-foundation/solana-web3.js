@@ -1,4 +1,8 @@
-import {getCompiledTransactionMessageDecoder} from '@solana/kit';
+import {blake3} from '@noble/hashes/blake3';
+import {
+  getBase16Decoder,
+  getCompiledTransactionMessageDecoder,
+} from '@solana/kit';
 import {
   type Blockhash,
   type CompileV1Args,
@@ -39,6 +43,7 @@ const ML_DSA_44_ENTRY_LENGTH =
   1 + 1 + ML_DSA_44.publicKeyLength + ML_DSA_44.signatureLength;
 
 const MESSAGE_DECODER = getCompiledTransactionMessageDecoder();
+const TRANSACTION_ID_PREFIX = new TextEncoder().encode('solana-tx-message-v1');
 
 type InstructionInput = CompileV1Args['instructions'][number];
 
@@ -151,6 +156,25 @@ export class TransactionV2 {
   set recentBlockhash(recentBlockhash: Blockhash | undefined) {
     this.#invalidate();
     this.#recentBlockhash = recentBlockhash;
+  }
+
+  /**
+   * The transaction ID of sRFC 19 (draft), "Solana transaction IDs": the
+   * BLAKE3 hash of `"solana-tx-message-v1"` followed by the message bytes,
+   * as 64 lowercase hexadecimal characters.
+   *
+   * The ID identifies the message, so it is known before anyone signs and
+   * signing leaves it unchanged. The sRFC is a draft, so the hash, the
+   * hexadecimal text format and how RPC methods accept the ID may change.
+   *
+   * Throws until the fee payer and recent blockhash are set.
+   */
+  get id(): string {
+    const {bytes} = this.#compile();
+    const input = new Uint8Array(TRANSACTION_ID_PREFIX.length + bytes.length);
+    input.set(TRANSACTION_ID_PREFIX);
+    input.set(bytes, TRANSACTION_ID_PREFIX.length);
+    return getBase16Decoder().decode(blake3(input));
   }
 
   /**
