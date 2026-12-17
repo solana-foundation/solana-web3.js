@@ -1,4 +1,3 @@
-import {ml_dsa44} from '@noble/post-quantum/ml-dsa.js';
 import {
   type Blockhash,
   Keypair,
@@ -9,6 +8,7 @@ import {
   TransactionMessage,
   VersionedTransaction,
 } from '@solana/web3.js';
+import {ML_DSA_44} from '@solana/web3.js-signature-schemes';
 import {beforeAll, describe, expect, it} from 'vitest';
 
 import {
@@ -195,7 +195,7 @@ describe('TransactionV2', () => {
       expect(entry[1]).toBe(mlDsaPayer.bump);
       expect(entry.subarray(2, 1314)).toEqual(mlDsaPayer.mlDsaPublicKey);
       expect(
-        ml_dsa44.verify(
+        await ML_DSA_44.verify(
           entry.subarray(1314),
           message,
           mlDsaPayer.mlDsaPublicKey,
@@ -229,7 +229,7 @@ describe('TransactionV2', () => {
         bump: mlDsaPayer.bump,
         mlDsaPublicKey: mlDsaPayer.mlDsaPublicKey,
         scheme: 'ml-dsa-44',
-        signature: mlDsaPayer.signBytes(transaction.serializeMessage()),
+        signature: await mlDsaPayer.signBytes(transaction.serializeMessage()),
       });
 
       expect(await transaction.verifySignatures()).toBe(true);
@@ -359,7 +359,7 @@ describe('TransactionV2', () => {
         bump,
         mlDsaPublicKey: mlDsaPayer.mlDsaPublicKey,
         scheme: 'ml-dsa-44',
-        signature: mlDsaPayer.signBytes(transaction.serializeMessage()),
+        signature: await mlDsaPayer.signBytes(transaction.serializeMessage()),
       });
 
       const decoded = await TransactionV2.from(transaction.serialize());
@@ -426,7 +426,7 @@ describe('TransactionV2', () => {
           await ed25519Payer.signBytes(messageBytes),
           Uint8Array.of(0x01, mlDsaCosigner.bump),
           mlDsaCosigner.mlDsaPublicKey,
-          mlDsaCosigner.signBytes(messageBytes),
+          await mlDsaCosigner.signBytes(messageBytes),
         );
       });
 
@@ -665,7 +665,9 @@ describe('TransactionV2', () => {
           bump: mlDsaCosigner.bump,
           mlDsaPublicKey: mlDsaCosigner.mlDsaPublicKey,
           scheme: 'ml-dsa-44',
-          signature: mlDsaCosigner.signBytes(transaction.serializeMessage()),
+          signature: await mlDsaCosigner.signBytes(
+            transaction.serializeMessage(),
+          ),
         }),
       ).rejects.toThrow('do not derive signer');
     });

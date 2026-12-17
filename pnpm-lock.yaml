@@ -394,12 +394,12 @@ importers:
 
   packages/web3.js-transaction-v2:
     dependencies:
-      '@noble/post-quantum':
-        specifier: ^0.7.1
-        version: 0.7.1
       '@solana/kit':
         specifier: 'catalog:'
         version: 8.6.0(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10)
+      '@solana/web3.js-signature-schemes':
+        specifier: workspace:*
+        version: link:../web3.js-signature-schemes
     devDependencies:
       '@solana/web3.js':
         specifier: workspace:*

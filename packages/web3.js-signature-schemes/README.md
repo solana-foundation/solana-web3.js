@@ -8,7 +8,7 @@ The post-quantum algorithms come from [`@noble/post-quantum`](https://github.com
 
 Everything here may change or be removed. Solana Kit is the likely long-term home for scheme-agnostic signing.
 
-At the time of writing no Solana Improvement Document specifies a post-quantum signature scheme, a scheme identifier, or a transaction encoding for one. Transaction signature slots are 64-byte Ed25519 signatures in every transaction version. The package therefore stops at bytes:
+How post-quantum signatures travel on chain is not settled. SIMD-0759 (status Idea) proposes v2 transactions that carry ML-DSA-44 typed signatures; [`@solana/web3.js-transaction-v2`](../web3.js-transaction-v2/README.md) implements it on top of `ML_DSA_44`. This package stops at bytes:
 
 - A scheme generates key pairs, signs raw message bytes, and verifies.
 - Its interface takes and returns bytes, never a `Keypair`, `Transaction`, address or Kit signer.
@@ -79,4 +79,4 @@ interface SignatureScheme {
 
 - **One-time and stateful schemes** (Winternitz, XMSS). Their secret key changes with every signature and reuse is catastrophic, so they need a signer that owns persistent state rather than `sign(message, secretKey)`.
 - **Context strings and prehash variants.** The schemes fix the context to empty until the protocol says what it should be.
-- **Transactions, addresses and Kit signers.** These depend on a wire format that does not exist yet.
+- **Transactions, addresses and Kit signers.** These depend on a protocol's wire format, such as SIMD-0759 in `@solana/web3.js-transaction-v2`.

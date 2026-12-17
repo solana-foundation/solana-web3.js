@@ -1,5 +1,5 @@
-import {ml_dsa44} from '@noble/post-quantum/ml-dsa.js';
 import {PublicKey, SystemProgram} from '@solana/web3.js';
+import {ML_DSA_44} from '@solana/web3.js-signature-schemes';
 import {describe, expect, it} from 'vitest';
 
 import {MlDsa44Keypair} from '../index.js';
@@ -48,7 +48,7 @@ describe('MlDsa44Keypair', () => {
       encoder.encode('solana-ml-dsa-44-key-derive-v1'),
       seed,
     );
-    const expected = ml_dsa44.keygen(xi);
+    const expected = await ML_DSA_44.generateKeyPair(xi);
 
     const keypair = await MlDsa44Keypair.fromSeed(seed);
 
@@ -97,12 +97,12 @@ describe('MlDsa44Keypair', () => {
     const keypair = await MlDsa44Keypair.fromSeed(seed);
     const message = encoder.encode('hello');
 
-    const signature = keypair.signBytes(message);
+    const signature = await keypair.signBytes(message);
 
     expect(signature).toHaveLength(2420);
-    expect(ml_dsa44.verify(signature, message, keypair.mlDsaPublicKey)).toBe(
-      true,
-    );
+    expect(
+      await ML_DSA_44.verify(signature, message, keypair.mlDsaPublicKey),
+    ).toBe(true);
   });
 
   it('restores a generated keypair from its seed', async () => {

@@ -1,3 +1,10 @@
+import {falcon512padded} from '@noble/post-quantum/falcon.js';
+import {ml_dsa44} from '@noble/post-quantum/ml-dsa.js';
+import {
+  slh_dsa_sha2_128f,
+  slh_dsa_sha2_128s,
+} from '@noble/post-quantum/slh-dsa.js';
+import type {Signer} from '@noble/post-quantum/utils.js';
 import {Keypair, PublicKey, SystemProgram} from '@solana/web3.js';
 import {describe, expect, it, vi} from 'vitest';
 
@@ -5,6 +12,7 @@ import {
   ED25519,
   FALCON_512,
   ML_DSA_44,
+  type SignatureScheme,
   SLH_DSA_SHA2_128F,
   SLH_DSA_SHA2_128S,
 } from '../index.js';
@@ -58,3 +66,34 @@ describe('ED25519', () => {
     }
   });
 });
+
+const NOBLE_SIGNERS: ReadonlyArray<[SignatureScheme, Signer]> = [
+  [FALCON_512, falcon512padded],
+  [ML_DSA_44, ml_dsa44],
+  [SLH_DSA_SHA2_128F, slh_dsa_sha2_128f],
+  [SLH_DSA_SHA2_128S, slh_dsa_sha2_128s],
+];
+
+for (const [scheme, noble] of NOBLE_SIGNERS) {
+  describe(`${scheme.name} against @noble/post-quantum`, () => {
+    const seed = Uint8Array.from({length: scheme.seedLength}, (_, i) => i);
+    const message = new TextEncoder().encode('hello');
+
+    it('derives the same keys as noble keygen', async () => {
+      const expected = noble.keygen(seed);
+
+      const keyPair = await scheme.generateKeyPair(seed);
+
+      expect(keyPair.publicKey).toEqual(expected.publicKey);
+      expect(keyPair.secretKey).toEqual(expected.secretKey);
+    });
+
+    it('produces signatures noble verifies with its default options', async () => {
+      const {publicKey, secretKey} = await scheme.generateKeyPair(seed);
+
+      const signature = await scheme.sign(message, secretKey);
+
+      expect(noble.verify(signature, message, publicKey)).toBe(true);
+    }, 30_000);
+  });
+}

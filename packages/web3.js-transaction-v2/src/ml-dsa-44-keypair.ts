@@ -1,5 +1,5 @@
-import {ml_dsa44} from '@noble/post-quantum/ml-dsa.js';
 import {PublicKey, SystemProgram} from '@solana/web3.js';
+import {ML_DSA_44} from '@solana/web3.js-signature-schemes';
 
 /** Scheme identifier of ML-DSA-44 in a v2 transaction's typed signatures. */
 export const ML_DSA_44_SCHEME = 0x01;
@@ -113,7 +113,7 @@ export class MlDsa44Keypair {
     const xi = await sha256(
       Uint8Array.from([...KEY_DERIVATION_PREFIX, ...seedBytes]),
     );
-    const {publicKey, secretKey} = ml_dsa44.keygen(xi);
+    const {publicKey, secretKey} = await ML_DSA_44.generateKeyPair(xi);
     const [signerAddress, bump] = await PublicKey.findProgramAddress(
       await getTypedSignerSeeds(publicKey),
       SystemProgram.programId,
@@ -142,7 +142,7 @@ export class MlDsa44Keypair {
    * with an empty context string. Signing is hedged, so each call returns a
    * different 2,420-byte signature.
    */
-  signBytes(message: Uint8Array): Uint8Array {
-    return ml_dsa44.sign(message, this.#mlDsaSecretKey);
+  async signBytes(message: Uint8Array): Promise<Uint8Array> {
+    return await ML_DSA_44.sign(message, this.#mlDsaSecretKey);
   }
 }
