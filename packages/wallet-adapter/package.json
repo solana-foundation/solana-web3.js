@@ -78,12 +78,12 @@
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/browser-playwright": "catalog:",
     "@wallet-standard/app": "catalog:",
-    "jsdom": "^31.0.1",
-    "playwright": "^1.65.2",
+    "jsdom": "^31.3.0",
+    "playwright": "^1.66.0",
     "react": "catalog:",
     "react-dom": "catalog:",
     "typescript": "catalog:",
-    "vite": "^8.4.1",
+    "vite": "^8.4.2",
     "vitest": "catalog:"
   },
   "publishConfig": {
