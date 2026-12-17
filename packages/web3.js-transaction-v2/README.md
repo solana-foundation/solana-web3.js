@@ -6,7 +6,7 @@ Experimental v2 transactions with typed signers ([SIMD-0759](https://github.com/
 
 This package is private and not published on its own. SIMD-0759 has status Idea, so the wire format, address derivation and limits may change. It exists to test against clusters that run a SIMD-0759 implementation.
 
-A Rust reference implementation exists in [`blueshift-gg/solana-sdk`](https://github.com/blueshift-gg/solana-sdk) (branch `transaction-v2`) and [`blueshift-gg/agave`](https://github.com/blueshift-gg/agave) (branch `typed-signers-v2`). The tests include its seed-to-address and v2 message vectors. Nothing here has been run against a live cluster.
+The Rust reference implementation is the SDK in [`blueshift-gg/solana-sdk`](https://github.com/blueshift-gg/solana-sdk) (branch `transaction-v2`) and the validator in [`apfitzge/agave`](https://github.com/apfitzge/agave) (branch `pq_tx_sdk_integration`, proposed as [anza-xyz/agave-block-production#131](https://github.com/anza-xyz/agave-block-production/pull/131) behind the feature gate `enable_tx_v2`). The tests include its seed-to-address and v2 message vectors, and this package has been exercised against a test cluster running that validator.
 
 ## Experimental build of `@solana/web3.js`
 
@@ -50,7 +50,7 @@ const transactionId = await connection.sendRawTransaction(
 );
 ```
 
-`MlDsa44Keypair.generate()` creates a keypair from a random seed, which `keypair.seed` returns for `MlDsa44Keypair.fromSeed` to restore. `setConfig` follows v1 rules: leaving `computeUnitLimit` unset budgets zero compute units.
+`MlDsa44Keypair.generate()` creates a keypair from a random seed, which `keypair.seed` returns for `MlDsa44Keypair.fromSeed` to restore. `setConfig` follows v1 rules: leaving `computeUnitLimit` or `loadedAccountsDataSizeLimit` unset budgets zero compute units or zero bytes of loaded account data. The reference validator charges 5,000 lamports per signature, whatever its scheme.
 
 `serialize()` requires a signature from every required signer but does not verify them; call `verifySignatures()` first to check every signature against the message.
 
@@ -133,9 +133,9 @@ An ML-DSA-44 signer's address is the off-curve System Program address derived fr
 
 An ML-DSA-44 signature is 2,420 bytes and randomized, so the first signature no longer identifies a transaction. This package exposes no transaction ID.
 
-In the reference implementation, the ID is `BLAKE3("solana-tx-message-v1" || message bytes)`, 32 bytes. For a v2 transaction, RPC `sendTransaction` returns it as 64 lowercase hex characters, and the ID followed by 32 bytes of 0xFF is the 64-byte key used wherever a signature is expected, such as transaction history. This is a prototype: SIMD-0759 leaves the ID to [discussion #763](https://github.com/solana-foundation/solana-improvement-documents/discussions/763), which is leaning toward a different design.
+In the reference implementation, the ID is `BLAKE3("solana-tx-message-v1" || message bytes)`, 32 bytes. For a v2 transaction, RPC `sendTransaction` returns it as 64 lowercase hex characters, which the RPC methods `getSignatureStatuses` and `getTransaction` accept in place of a signature; `getTransaction` also needs `maxSupportedTransactionVersion`, such as 255. This is a prototype: SIMD-0759 leaves the ID to [discussion #763](https://github.com/solana-foundation/solana-improvement-documents/discussions/763), which is leaning toward a different design.
 
-`connection.sendRawTransaction` returns that hex string unchanged, but web3.js rejects it everywhere it expects a base58 signature: `connection.confirmTransaction` and `connection.getSignatureStatuses` throw before calling the RPC, and `sendAndConfirmRawTransaction` sends the transaction and then throws while confirming it. Until that changes, confirmation needs a raw JSON-RPC call. The reference RPC accepts the hex ID in `getSignatureStatuses`; this snippet is derived from its source and untested against a cluster:
+`connection.sendRawTransaction` returns that hex string unchanged, but web3.js rejects it everywhere it expects a base58 signature: `connection.confirmTransaction` and `connection.getSignatureStatuses` throw before calling the RPC, and `sendAndConfirmRawTransaction` sends the transaction and then throws while confirming it. Until that changes, confirmation needs a raw JSON-RPC call:
 
 ```ts
 const response = await fetch('<v2 cluster RPC URL>', {
@@ -143,7 +143,7 @@ const response = await fetch('<v2 cluster RPC URL>', {
     id: 1,
     jsonrpc: '2.0',
     method: 'getSignatureStatuses',
-    params: [[transactionId]],
+    params: [[transactionId], {searchTransactionHistory: true}],
   }),
   headers: {'content-type': 'application/json'},
   method: 'POST',

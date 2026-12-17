@@ -207,7 +207,8 @@ export class TransactionV2 {
   /**
    * Set the message-level resource limits and prioritization, replacing any
    * set before. A v1 or v2 transaction without a compute unit limit is
-   * budgeted zero compute units.
+   * budgeted zero compute units, and one without a loaded accounts data size
+   * limit zero bytes of loaded account data.
    */
   setConfig(config: V1TransactionConfig | undefined): this {
     this.#invalidate();
