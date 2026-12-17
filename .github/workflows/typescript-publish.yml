@@ -38,6 +38,9 @@ env:
   # 'true' on an experimental/* branch. Such a run publishes a snapshot of the branch under
   # the 'experimental' dist-tag, with no version bump commit, git tag or GitHub release.
   IS_EXPERIMENTAL: ${{ startsWith(github.ref, 'refs/heads/experimental/') }}
+  # Snapshots publish as <this version>-experimental.<run number>, whatever version the
+  # package manifests carry.
+  EXPERIMENTAL_BASE_VERSION: 4.0.0
 
 jobs:
   guard-branch:
@@ -152,12 +155,11 @@ jobs:
       - name: Set experimental snapshot version
         if: ${{ env.IS_EXPERIMENTAL == 'true' }}
         run: |
-          # A snapshot publishes as <web3.js version>-experimental.<run number>. The version is
-          # written to the working tree only, where the build, the tarball names and the packed
-          # manifests pick it up. Ranges between the published packages are pinned to it too,
-          # because a range such as ^3.0.0 never matches a prerelease of a later version.
-          BASE_VERSION=$(node -p "require('./packages/web3.js/package.json').version")
-          VERSION="${BASE_VERSION}-experimental.${GITHUB_RUN_NUMBER}"
+          # The snapshot version is written to the working tree only, where the build, the
+          # tarball names and the packed manifests pick it up. Ranges between the published
+          # packages are pinned to it too, because a range such as ^3.0.0 never matches a
+          # prerelease of a later version.
+          VERSION="${EXPERIMENTAL_BASE_VERSION}-experimental.${GITHUB_RUN_NUMBER}"
           node -e '
             const fs = require("fs");
             const [version, ...pkgs] = process.argv.slice(1);
