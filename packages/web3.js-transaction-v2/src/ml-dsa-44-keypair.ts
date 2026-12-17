@@ -1,0 +1,147 @@
+import {ml_dsa44} from '@noble/post-quantum/ml-dsa.js';
+import {PublicKey, SystemProgram} from '@solana/web3.js';
+
+/** Scheme identifier of ML-DSA-44 in a v2 transaction's typed signatures. */
+export const ML_DSA_44_SCHEME = 0x01;
+
+const SEED_LENGTH = 32;
+const KEY_DERIVATION_PREFIX = new TextEncoder().encode(
+  'solana-ml-dsa-44-key-derive-v1',
+);
+const TYPED_SIGNER_SEED = new TextEncoder().encode('typed-signer');
+
+async function sha256(data: Uint8Array): Promise<Uint8Array> {
+  const digest = await globalThis.crypto.subtle.digest(
+    'SHA-256',
+    Uint8Array.from(data),
+  );
+  return new Uint8Array(digest);
+}
+
+/**
+ * The program derived address seeds of an ML-DSA-44 typed signer, without
+ * its bump. The public key is hashed to fit the 32-byte seed length limit.
+ */
+async function getTypedSignerSeeds(
+  mlDsaPublicKey: Uint8Array,
+): Promise<Uint8Array[]> {
+  return [
+    TYPED_SIGNER_SEED,
+    Uint8Array.of(ML_DSA_44_SCHEME),
+    await sha256(mlDsaPublicKey),
+  ];
+}
+
+/**
+ * Derives the typed signer address that an ML-DSA-44 public key and bump
+ * commit to: the System Program address derived from the seeds
+ * `"typed-signer"`, `[0x01]`, `sha256(mlDsaPublicKey)` and `[bump]`.
+ *
+ * Throws when the derived address is on the Ed25519 curve, as validators
+ * reject typed signer addresses that are.
+ */
+export async function createMlDsa44SignerAddress(
+  mlDsaPublicKey: Uint8Array,
+  bump: number,
+): Promise<PublicKey> {
+  return await PublicKey.createProgramAddress(
+    [...(await getTypedSignerSeeds(mlDsaPublicKey)), Uint8Array.of(bump)],
+    SystemProgram.programId,
+  );
+}
+
+/**
+ * An ML-DSA-44 (FIPS 204) keypair that signs v2 transactions as a typed
+ * signer (SIMD-0759).
+ *
+ * The account it signs for, {@link MlDsa44Keypair.signerAddress}, is a
+ * 32-byte address derived from the 1,312-byte ML-DSA public key
+ * ({@link MlDsa44Keypair.mlDsaPublicKey}) and {@link MlDsa44Keypair.bump}.
+ * Fund and reference the signer address; the ML-DSA public key only travels
+ * inside its typed signatures.
+ */
+export class MlDsa44Keypair {
+  /** The 32-byte account address this keypair signs for. */
+  readonly signerAddress: PublicKey;
+  /** The canonical bump of {@link MlDsa44Keypair.signerAddress}. */
+  readonly bump: number;
+  readonly #seed: Uint8Array;
+  readonly #mlDsaPublicKey: Uint8Array;
+  readonly #mlDsaSecretKey: Uint8Array;
+
+  private constructor(
+    seed: Uint8Array,
+    mlDsaPublicKey: Uint8Array,
+    mlDsaSecretKey: Uint8Array,
+    signerAddress: PublicKey,
+    bump: number,
+  ) {
+    this.#seed = seed;
+    this.#mlDsaPublicKey = mlDsaPublicKey;
+    this.#mlDsaSecretKey = mlDsaSecretKey;
+    this.signerAddress = signerAddress;
+    this.bump = bump;
+  }
+
+  /** Generate a keypair from a random 32-byte seed. */
+  static async generate(): Promise<MlDsa44Keypair> {
+    const seed = new Uint8Array(SEED_LENGTH);
+    globalThis.crypto.getRandomValues(seed);
+    return await MlDsa44Keypair.fromSeed(seed);
+  }
+
+  /**
+   * Derive a keypair from a 32-byte secret seed with the derivation that
+   * SIMD-0759 recommends to wallets, so a seed restores the same signer
+   * address in any wallet that follows it:
+   *
+   * ```text
+   * xi = sha256("solana-ml-dsa-44-key-derive-v1" || seed)
+   * (public_key, private_key) = ML-DSA.KeyGen_internal(xi)
+   * ```
+   *
+   * The signer address uses the canonical bump, the one
+   * `PublicKey.findProgramAddress` returns.
+   */
+  static async fromSeed(seed: Uint8Array): Promise<MlDsa44Keypair> {
+    if (seed.length !== SEED_LENGTH) {
+      throw new Error(
+        `ML-DSA-44 seed must be ${SEED_LENGTH} bytes but found ${seed.length}`,
+      );
+    }
+    const xi = await sha256(
+      Uint8Array.from([...KEY_DERIVATION_PREFIX, ...seed]),
+    );
+    const {publicKey, secretKey} = ml_dsa44.keygen(xi);
+    const [signerAddress, bump] = await PublicKey.findProgramAddress(
+      await getTypedSignerSeeds(publicKey),
+      SystemProgram.programId,
+    );
+    return new MlDsa44Keypair(
+      Uint8Array.from(seed),
+      publicKey,
+      secretKey,
+      signerAddress,
+      bump,
+    );
+  }
+
+  /** The 1,312-byte ML-DSA-44 public key. This is not an account address. */
+  get mlDsaPublicKey(): Uint8Array {
+    return Uint8Array.from(this.#mlDsaPublicKey);
+  }
+
+  /** The 32-byte secret seed, which {@link MlDsa44Keypair.fromSeed} restores. */
+  get seed(): Uint8Array {
+    return Uint8Array.from(this.#seed);
+  }
+
+  /**
+   * Sign `message` with ML-DSA.Sign as SIMD-0759 requires: the pure variant
+   * with an empty context string. Signing is hedged, so each call returns a
+   * different 2,420-byte signature.
+   */
+  signBytes(message: Uint8Array): Uint8Array {
+    return ml_dsa44.sign(message, this.#mlDsaSecretKey);
+  }
+}

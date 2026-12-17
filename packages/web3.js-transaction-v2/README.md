@@ -1,0 +1,157 @@
+# `@solana/web3.js-transaction-v2`
+
+Experimental v2 transactions with typed signers ([SIMD-0759](https://github.com/solana-foundation/solana-improvement-documents/pull/759)) for [`@solana/web3.js`](https://github.com/solana-foundation/solana-web3.js) v3. A v2 transaction is a v1 transaction (SIMD-0385) whose signers may each sign with Ed25519 or ML-DSA-44 (FIPS 204), a post-quantum signature scheme.
+
+## Status
+
+This package is private and will not be published. SIMD-0759 has status Idea, so the wire format, address derivation and limits may change. It exists to test against clusters that run a SIMD-0759 implementation.
+
+A Rust reference implementation exists in [`blueshift-gg/solana-sdk`](https://github.com/blueshift-gg/solana-sdk) (branch `transaction-v2`) and [`blueshift-gg/agave`](https://github.com/blueshift-gg/agave) (branch `typed-signers-v2`). The tests include its seed-to-address and v2 message vectors. Nothing here has been run against a live cluster.
+
+## Usage
+
+An ML-DSA-44 signer pays fees and signs from a 32-byte account address derived from its 1,312-byte ML-DSA public key. Fund and reference `signerAddress`.
+
+```ts
+import {Connection, PublicKey, SystemProgram} from '@solana/web3.js';
+import {MlDsa44Keypair, TransactionV2} from '@solana/web3.js-transaction-v2';
+
+const connection = new Connection('<v2 cluster RPC URL>', 'confirmed');
+const payer = await MlDsa44Keypair.fromSeed(seed); // 32 secret bytes
+const recipient = new PublicKey('<recipient address>');
+
+const {blockhash} = await connection.getLatestBlockhash();
+const transaction = new TransactionV2({
+  feePayer: payer.signerAddress,
+  recentBlockhash: blockhash,
+})
+  .add(
+    SystemProgram.transfer({
+      fromPubkey: payer.signerAddress,
+      toPubkey: recipient,
+      lamports: 1_000_000,
+    }),
+  )
+  .setConfig({computeUnitLimit: 10_000, loadedAccountsDataSizeLimit: 1_000_000});
+
+await transaction.sign(payer);
+const transactionId = await connection.sendRawTransaction(
+  transaction.serialize(),
+);
+```
+
+`MlDsa44Keypair.generate()` creates a keypair from a random seed, which `keypair.seed` returns for `MlDsa44Keypair.fromSeed` to restore. `setConfig` follows v1 rules: leaving `computeUnitLimit` unset budgets zero compute units.
+
+`serialize()` requires a signature from every required signer but does not verify them; call `verifySignatures()` first to check every signature against the message.
+
+### Mixed signers
+
+Ed25519 `Keypair`s and `MlDsa44Keypair`s sign the same transaction. Here an ML-DSA-44 signer pays fees for a transfer out of an Ed25519 account:
+
+```ts
+import {Keypair} from '@solana/web3.js';
+
+const owner = await Keypair.generate();
+const transaction = new TransactionV2({
+  feePayer: payer.signerAddress,
+  recentBlockhash: blockhash,
+})
+  .add(
+    SystemProgram.transfer({
+      fromPubkey: owner.publicKey,
+      toPubkey: recipient,
+      lamports: 1_000_000,
+    }),
+  )
+  .setConfig({computeUnitLimit: 10_000, loadedAccountsDataSizeLimit: 1_000_000});
+
+await transaction.sign(payer, owner);
+```
+
+`sign` discards any signatures the transaction already has; `partialSign` keeps them. A signature made elsewhere over `transaction.serializeMessage()` is added with `addSignature`:
+
+```ts
+await transaction.addSignature(owner.publicKey, {
+  scheme: 'ed25519',
+  signature: await owner.signBytes(transaction.serializeMessage()),
+});
+```
+
+`transaction.signatures` lists each required signer's `publicKey` in address order with its `signature`, or `null` where it is missing.
+
+### Reading and co-signing
+
+`await TransactionV2.from(bytes)` parses a wire transaction. Unlike the legacy `Transaction.from`, it is async. The result keeps the original message bytes, so a signer that signs it with `partialSign` signs exactly what the others signed, and `serialize()` reproduces the input.
+
+A change to the message bytes discards every signature. Setting the fee payer, blockhash, instructions or config recompiles the message from those fields; the signatures survive only if the recompiled bytes are identical, which is not guaranteed for a parsed transaction, as recompiling can reorder its accounts.
+
+`transaction.message` decodes the message for inspection as a `MessageV1`; its own `serialize()` returns the v1 encoding (version byte 0x81), which is not what signers sign. `message` and `signatures` throw until the fee payer and blockhash are set.
+
+## Wire format
+
+The message is a v1 message with version byte 0x82:
+
+```text
+1 B         version byte = 0x82
+1 B         num_required_signatures (1..12)
+1 B         num_readonly_signed
+1 B         num_readonly_unsigned
+4 B         config mask
+32 B        recent blockhash
+1 B         instruction count
+1 B         address count
+32 B x N    addresses (signers first, fee payer at index 0)
+4 B x K     config values (one per set mask bit)
+4 B x I     instruction headers: program_id idx (1) | acct count (1) | data len (2)
+variable    instruction payloads: acct indices, then data
+```
+
+Each signer signs the message bytes. One typed signature per required signer follows, in address order, ending exactly at the end of the transaction:
+
+```text
+Ed25519:    0x00 | signature (64)                                    = 65 B
+ML-DSA-44:  0x01 | bump (1) | public key (1,312) | signature (2,420) = 3,734 B
+```
+
+An ML-DSA-44 signer's address is the off-curve System Program address derived from the seeds `"typed-signer"`, `[0x01]`, `sha256(public_key)` and `[bump]`; `MlDsa44Keypair` uses the canonical bump. `fromSeed` derives the key as `ML-DSA.KeyGen_internal(sha256("solana-ml-dsa-44-key-derive-v1" || seed))`, and signatures use the pure ML-DSA variant with an empty context.
+
+## Unsettled
+
+### Transaction ID
+
+An ML-DSA-44 signature is 2,420 bytes and randomized, so the first signature no longer identifies a transaction. This package exposes no transaction ID.
+
+In the reference implementation, the ID is `BLAKE3("solana-tx-message-v1" || message bytes)`, 32 bytes. For a v2 transaction, RPC `sendTransaction` returns it as 64 lowercase hex characters, and the ID followed by 32 bytes of 0xFF is the 64-byte key used wherever a signature is expected, such as transaction history. This is a prototype: SIMD-0759 leaves the ID to [discussion #763](https://github.com/solana-foundation/solana-improvement-documents/discussions/763), which is leaning toward a different design.
+
+`connection.sendRawTransaction` returns that hex string unchanged, but web3.js rejects it everywhere it expects a base58 signature: `connection.confirmTransaction` and `connection.getSignatureStatuses` throw before calling the RPC, and `sendAndConfirmRawTransaction` sends the transaction and then throws while confirming it. Until that changes, confirmation needs a raw JSON-RPC call. The reference RPC accepts the hex ID in `getSignatureStatuses`; this snippet is derived from its source and untested against a cluster:
+
+```ts
+const response = await fetch('<v2 cluster RPC URL>', {
+  body: JSON.stringify({
+    id: 1,
+    jsonrpc: '2.0',
+    method: 'getSignatureStatuses',
+    params: [[transactionId]],
+  }),
+  headers: {'content-type': 'application/json'},
+  method: 'POST',
+});
+const {result} = await response.json();
+const status = result.value[0]; // null until the cluster has seen it
+```
+
+### Bump
+
+Validators accept any bump that derives an off-curve signer address, and so does `TransactionV2.from`. Wallets should use the canonical bump so funds are not split across addresses, but the derivation itself may change.
+
+### Size cap
+
+`MAX_TRANSACTION_V2_SIZE` is 8,192 bytes, the limit SIMD-0742 proposes; two ML-DSA-44 signers leave 724 bytes for the message and any Ed25519 signatures. web3.js's `sendRawTransaction` only base64-encodes the bytes and applies no size or version check. The reference RPC admits up to 8,192 bytes for a v2 transaction, while stock Agave RPC caps v1 and later transactions at 4,096 bytes.
+
+## Out of scope
+
+- Kit signers (`TransactionSigner`) and `@solana/wallet-adapter`.
+- External or hardware ML-DSA-44 signers: no public helper derives a signer address from a bare ML-DSA public key.
+- A wire format for partially signed transactions: `serialize()` throws until every required signer has signed.
+- Full validation of parsed transactions. `TransactionV2.from` is a parser, not a validator: it checks the typed signatures and signer count but not every v1 sanitization rule the validator applies, such as duplicate addresses, a program id at index 0 or an invalid heap size, so such input fails on the cluster rather than locally.
+- Durable nonce helpers and address lookup tables (v1 messages have no lookup tables).

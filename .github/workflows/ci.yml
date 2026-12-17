@@ -118,6 +118,35 @@ jobs:
       - name: Run Unit Tests
         run: pnpm --filter @solana/web3.js-helpers run test:unit
 
+  transaction-v2:
+    name: transaction-v2 - Lint, Build, and Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Dependencies
+        uses: ./.github/workflows/actions/install-dependencies
+
+      - name: Enforce Code Formatting
+        run: pnpm --filter @solana/web3.js-transaction-v2 run test:format
+
+      - name: Build web3.js
+        run: pnpm --filter @solana/web3.js run compile:typedefs && pnpm --filter @solana/web3.js run compile:js
+
+      - name: Enforce Lint
+        run: pnpm --filter @solana/web3.js-transaction-v2 run test:lint
+
+      - name: Typecheck
+        run: pnpm --filter @solana/web3.js-transaction-v2 run test:typecheck
+
+      - name: Compile JavaScript
+        run: pnpm --filter @solana/web3.js-transaction-v2 run compile:js
+
+      - name: Run Unit Tests
+        run: pnpm --filter @solana/web3.js-transaction-v2 run test:unit
+
   wallet-adapter:
     name: wallet-adapter - Lint, Build, and Test
     runs-on: ubuntu-latest

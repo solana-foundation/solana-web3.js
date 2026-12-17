@@ -1,0 +1,964 @@
+import {ml_dsa44} from '@noble/post-quantum/ml-dsa.js';
+import {
+  type Blockhash,
+  Keypair,
+  MessageV1,
+  PublicKey,
+  SystemProgram,
+  TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
+} from '@solana/web3.js';
+import {beforeAll, describe, expect, it} from 'vitest';
+
+import {
+  type Ed25519Signer,
+  MAX_TRANSACTION_V2_SIZE,
+  MlDsa44Keypair,
+  TransactionV2,
+} from '../index.js';
+
+const RECENT_BLOCKHASH = new PublicKey(
+  Uint8Array.from({length: 32}, (_, index) => index + 1),
+).toString() as Blockhash;
+const OTHER_BLOCKHASH = new PublicKey(
+  new Uint8Array(32).fill(8),
+).toString() as Blockhash;
+const RECIPIENT = new PublicKey(new Uint8Array(32).fill(9));
+const MEMO_PROGRAM_ID = new PublicKey(
+  'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
+);
+const ED25519_ENTRY_LENGTH = 65;
+const ML_DSA_44_ENTRY_LENGTH = 3734;
+
+let ed25519Payer: Keypair;
+let ed25519Cosigner: Keypair;
+let mlDsaPayer: MlDsa44Keypair;
+let mlDsaCosigner: MlDsa44Keypair;
+
+beforeAll(async () => {
+  ed25519Payer = await Keypair.fromSeed(new Uint8Array(32).fill(1));
+  ed25519Cosigner = await Keypair.fromSeed(new Uint8Array(32).fill(2));
+  mlDsaPayer = await MlDsa44Keypair.fromSeed(new Uint8Array(32).fill(3));
+  mlDsaCosigner = await MlDsa44Keypair.fromSeed(new Uint8Array(32).fill(4));
+});
+
+function transfer(from: PublicKey) {
+  return SystemProgram.transfer({
+    fromPubkey: from,
+    lamports: 1_000,
+    toPubkey: RECIPIENT,
+  });
+}
+
+/** An instruction that needs `signer` to sign without moving its funds. */
+function memo(signer: PublicKey, data = new Uint8Array(0)) {
+  return new TransactionInstruction({
+    data,
+    keys: [{isSigner: true, isWritable: false, pubkey: signer}],
+    programId: MEMO_PROGRAM_ID,
+  });
+}
+
+function concat(...parts: Uint8Array[]): Uint8Array {
+  return Uint8Array.from(parts.flatMap(part => [...part]));
+}
+
+async function buildSigned(
+  feePayer: PublicKey,
+  signers: Array<Keypair | MlDsa44Keypair>,
+  ...instructions: TransactionInstruction[]
+): Promise<TransactionV2> {
+  const transaction = new TransactionV2({
+    feePayer,
+    recentBlockhash: RECENT_BLOCKHASH,
+  })
+    .add(...instructions)
+    .setConfig({computeUnitLimit: 300_000});
+  await transaction.sign(...signers);
+  return transaction;
+}
+
+describe('TransactionV2', () => {
+  describe('Ed25519 signers', () => {
+    it('serializes as the v1 envelope with byte 0x82 and a 0x00 before each signature', async () => {
+      const instructions = [
+        transfer(ed25519Payer.publicKey),
+        memo(ed25519Cosigner.publicKey),
+      ];
+      const transaction = await buildSigned(
+        ed25519Payer.publicKey,
+        [ed25519Payer, ed25519Cosigner],
+        ...instructions,
+      );
+      const v1Message = MessageV1.compile({
+        instructions,
+        payerKey: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+        transactionConfig: {computeUnitLimit: 300_000},
+      });
+      const signatures = transaction.signatures.map(({signature}) =>
+        signature?.scheme === 'ed25519' ? signature.signature : undefined,
+      );
+
+      const wire = transaction.serialize();
+
+      const v1Wire = new VersionedTransaction(
+        v1Message,
+        signatures as Uint8Array[],
+      ).serialize();
+      const v1MessageLength = v1Message.serialize().length;
+      const expected = concat(
+        Uint8Array.of(0x82),
+        v1Wire.subarray(1, v1MessageLength),
+        Uint8Array.of(0x00),
+        v1Wire.subarray(v1MessageLength, v1MessageLength + 64),
+        Uint8Array.of(0x00),
+        v1Wire.subarray(v1MessageLength + 64),
+      );
+      expect(wire).toEqual(expected);
+      expect(transaction.serializeMessage()).toEqual(
+        expected.subarray(0, v1MessageLength),
+      );
+    });
+
+    it('matches the Rust reference v2 message vector', () => {
+      const address = (byte: number) =>
+        new PublicKey(new Uint8Array(32).fill(byte));
+      const transaction = new TransactionV2({
+        feePayer: address(1),
+        recentBlockhash: address(4).toString() as Blockhash,
+      })
+        .add(
+          new TransactionInstruction({
+            data: Uint8Array.of(1, 2, 3),
+            keys: [
+              {isSigner: true, isWritable: true, pubkey: address(1)},
+              {isSigner: false, isWritable: true, pubkey: address(2)},
+            ],
+            programId: address(3),
+          }),
+        )
+        .setConfig({computeUnitLimit: 10_000});
+
+      const message = transaction.serializeMessage();
+
+      expect(Buffer.from(message).toString('hex')).toBe(
+        '82010001040000000404040404040404040404040404040404040404040404040404040404040404010301010101010101010101010101010101010101010101010101010101010101010202020202020202020202020202020202020202020202020202020202020202030303030303030303030303030303030303030303030303030303030303030310270000020203000001010203',
+      );
+    });
+
+    it('signs the 0x82 message bytes with each Ed25519 key', async () => {
+      const transaction = await buildSigned(
+        ed25519Payer.publicKey,
+        [ed25519Payer, ed25519Cosigner],
+        transfer(ed25519Payer.publicKey),
+        memo(ed25519Cosigner.publicKey),
+      );
+      const message = transaction.serializeMessage();
+
+      const [payer, cosigner] = transaction.signatures;
+
+      expect(message[0]).toBe(0x82);
+      expect(payer?.publicKey.equals(ed25519Payer.publicKey)).toBe(true);
+      expect(
+        await ed25519Payer.verifySignature(
+          payer!.signature!.signature,
+          message,
+        ),
+      ).toBe(true);
+      expect(
+        await ed25519Cosigner.verifySignature(
+          cosigner!.signature!.signature,
+          message,
+        ),
+      ).toBe(true);
+      expect(await transaction.verifySignatures()).toBe(true);
+    });
+  });
+
+  describe('ML-DSA-44 signers', () => {
+    it('lays out an ML-DSA-44 fee payer entry as scheme, bump, public key and signature', async () => {
+      const transaction = await buildSigned(
+        mlDsaPayer.signerAddress,
+        [mlDsaPayer],
+        transfer(mlDsaPayer.signerAddress),
+      );
+      const message = transaction.serializeMessage();
+
+      const wire = transaction.serialize();
+
+      const entry = wire.subarray(message.length);
+      expect(wire.subarray(0, message.length)).toEqual(message);
+      expect(entry).toHaveLength(ML_DSA_44_ENTRY_LENGTH);
+      expect(entry[0]).toBe(0x01);
+      expect(entry[1]).toBe(mlDsaPayer.bump);
+      expect(entry.subarray(2, 1314)).toEqual(mlDsaPayer.mlDsaPublicKey);
+      expect(
+        ml_dsa44.verify(
+          entry.subarray(1314),
+          message,
+          mlDsaPayer.mlDsaPublicKey,
+        ),
+      ).toBe(true);
+      expect(
+        transaction.message.staticAccountKeys[0]?.equals(
+          mlDsaPayer.signerAddress,
+        ),
+      ).toBe(true);
+    });
+
+    it('uses the first signer as the fee payer when none is set', async () => {
+      const transaction = new TransactionV2({recentBlockhash: RECENT_BLOCKHASH})
+        .add(transfer(mlDsaPayer.signerAddress))
+        .setConfig({computeUnitLimit: 300_000});
+
+      await transaction.sign(mlDsaPayer);
+
+      expect(transaction.feePayer?.equals(mlDsaPayer.signerAddress)).toBe(true);
+      expect(await transaction.verifySignatures()).toBe(true);
+    });
+
+    it('accepts an externally created ML-DSA-44 signature', async () => {
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(mlDsaPayer.signerAddress));
+
+      await transaction.addSignature(mlDsaPayer.signerAddress, {
+        bump: mlDsaPayer.bump,
+        mlDsaPublicKey: mlDsaPayer.mlDsaPublicKey,
+        scheme: 'ml-dsa-44',
+        signature: mlDsaPayer.signBytes(transaction.serializeMessage()),
+      });
+
+      expect(await transaction.verifySignatures()).toBe(true);
+    });
+  });
+
+  describe('mixed signers', () => {
+    it.each([
+      ['an ML-DSA-44 payer and Ed25519 co-signer', true],
+      ['an Ed25519 payer and ML-DSA-44 co-signer', false],
+    ])('keeps address order with %s', async (_, mlDsaPays) => {
+      const payer = mlDsaPays ? mlDsaPayer : ed25519Payer;
+      const cosigner = mlDsaPays ? ed25519Cosigner : mlDsaCosigner;
+      const payerAddress = mlDsaPays
+        ? mlDsaPayer.signerAddress
+        : ed25519Payer.publicKey;
+      const cosignerAddress = mlDsaPays
+        ? ed25519Cosigner.publicKey
+        : mlDsaCosigner.signerAddress;
+      const transaction = await buildSigned(
+        payerAddress,
+        [cosigner, payer],
+        transfer(payerAddress),
+        memo(cosignerAddress),
+      );
+      const messageLength = transaction.serializeMessage().length;
+
+      const wire = transaction.serialize();
+
+      const [first, second] = transaction.signatures;
+      expect(first?.publicKey.equals(payerAddress)).toBe(true);
+      expect(second?.publicKey.equals(cosignerAddress)).toBe(true);
+      const firstLength = mlDsaPays
+        ? ML_DSA_44_ENTRY_LENGTH
+        : ED25519_ENTRY_LENGTH;
+      expect(wire[messageLength]).toBe(mlDsaPays ? 0x01 : 0x00);
+      expect(wire[messageLength + firstLength]).toBe(mlDsaPays ? 0x00 : 0x01);
+      expect(wire).toHaveLength(
+        messageLength + ML_DSA_44_ENTRY_LENGTH + ED25519_ENTRY_LENGTH,
+      );
+      expect(await transaction.verifySignatures()).toBe(true);
+    });
+  });
+
+  describe('from', () => {
+    it('re-serializes a decoded transaction byte for byte', async () => {
+      const wire = (
+        await buildSigned(
+          mlDsaPayer.signerAddress,
+          [mlDsaPayer, ed25519Cosigner],
+          transfer(mlDsaPayer.signerAddress),
+          memo(ed25519Cosigner.publicKey),
+        )
+      ).serialize();
+
+      const decoded = await TransactionV2.from(wire);
+
+      expect(decoded.serialize()).toEqual(wire);
+      expect(decoded.feePayer?.equals(mlDsaPayer.signerAddress)).toBe(true);
+      expect(decoded.recentBlockhash).toBe(RECENT_BLOCKHASH);
+      expect(await decoded.verifySignatures()).toBe(true);
+    });
+
+    it('keeps config values', async () => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      })
+        .add(transfer(ed25519Payer.publicKey))
+        .setConfig({computeUnitLimit: 200_000, priorityFeeLamports: 5_000n});
+      await transaction.sign(ed25519Payer);
+
+      const decoded = await TransactionV2.from(transaction.serialize());
+
+      expect(decoded.message.transactionConfig).toEqual({
+        computeUnitLimit: 200_000,
+        priorityFeeLamports: 5_000n,
+      });
+    });
+
+    it('reads a copy of the input that later changes cannot affect', async () => {
+      const wire = (
+        await buildSigned(
+          mlDsaPayer.signerAddress,
+          [mlDsaPayer, ed25519Cosigner],
+          transfer(mlDsaPayer.signerAddress),
+          memo(ed25519Cosigner.publicKey),
+        )
+      ).serialize();
+      const original = Uint8Array.from(wire);
+
+      const pending = TransactionV2.from(wire);
+      wire.fill(0);
+      const decoded = await pending;
+
+      expect(decoded.serialize()).toEqual(original);
+      expect(await decoded.verifySignatures()).toBe(true);
+    });
+
+    it('accepts a non-canonical bump that derives an off-curve address', async () => {
+      const seeds = [
+        new TextEncoder().encode('typed-signer'),
+        Uint8Array.of(0x01),
+        new Uint8Array(
+          await crypto.subtle.digest(
+            'SHA-256',
+            Uint8Array.from(mlDsaPayer.mlDsaPublicKey),
+          ),
+        ),
+      ];
+      const candidates: Array<[PublicKey, number]> = [];
+      for (let bump = mlDsaPayer.bump - 1; bump >= 0; bump--) {
+        await PublicKey.createProgramAddress(
+          [...seeds, Uint8Array.of(bump)],
+          SystemProgram.programId,
+        ).then(
+          address => candidates.push([address, bump]),
+          () => {},
+        );
+      }
+      const [signerAddress, bump] = candidates[0]!;
+      const transaction = new TransactionV2({
+        feePayer: signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(signerAddress));
+      await transaction.addSignature(signerAddress, {
+        bump,
+        mlDsaPublicKey: mlDsaPayer.mlDsaPublicKey,
+        scheme: 'ml-dsa-44',
+        signature: mlDsaPayer.signBytes(transaction.serializeMessage()),
+      });
+
+      const decoded = await TransactionV2.from(transaction.serialize());
+
+      expect(decoded.signatures[0]?.signature).toMatchObject({bump});
+      expect(await decoded.verifySignatures()).toBe(true);
+    });
+
+    describe('with writable accounts in an order compilation would change', () => {
+      const first = new PublicKey(new Uint8Array(32).fill(21));
+      const second = new PublicKey(new Uint8Array(32).fill(22));
+      let messageBytes: Uint8Array;
+      let wire: Uint8Array;
+
+      beforeAll(async () => {
+        const writable = (pubkey: PublicKey) => ({
+          isSigner: false,
+          isWritable: true,
+          pubkey,
+        });
+        const compiled = MessageV1.compile({
+          instructions: [
+            new TransactionInstruction({
+              keys: [writable(first), writable(second)],
+              programId: MEMO_PROGRAM_ID,
+            }),
+            new TransactionInstruction({
+              keys: [writable(second), writable(first)],
+              programId: MEMO_PROGRAM_ID,
+            }),
+            memo(mlDsaCosigner.signerAddress),
+          ],
+          payerKey: ed25519Payer.publicKey,
+          recentBlockhash: RECENT_BLOCKHASH,
+          transactionConfig: {computeUnitLimit: 300_000},
+        });
+        // Swap the two writable accounts so they appear in the reverse of
+        // the order compilation assigns.
+        const keys = compiled.staticAccountKeys;
+        const firstIndex = keys.findIndex(key => key.equals(first));
+        const secondIndex = keys.findIndex(key => key.equals(second));
+        const swap = (index: number) =>
+          index === firstIndex
+            ? secondIndex
+            : index === secondIndex
+              ? firstIndex
+              : index;
+        const reordered = new MessageV1({
+          compiledInstructions: compiled.compiledInstructions.map(ix => ({
+            accountKeyIndexes: ix.accountKeyIndexes.map(swap),
+            data: ix.data,
+            programIdIndex: swap(ix.programIdIndex),
+          })),
+          header: compiled.header,
+          recentBlockhash: RECENT_BLOCKHASH,
+          staticAccountKeys: keys.map((_, index) => keys[swap(index)]!),
+          transactionConfig: compiled.transactionConfig,
+        });
+        messageBytes = reordered.serialize();
+        messageBytes[0] = 0x82;
+        wire = concat(
+          messageBytes,
+          Uint8Array.of(0x00),
+          await ed25519Payer.signBytes(messageBytes),
+          Uint8Array.of(0x01, mlDsaCosigner.bump),
+          mlDsaCosigner.mlDsaPublicKey,
+          mlDsaCosigner.signBytes(messageBytes),
+        );
+      });
+
+      it('is a message that decompiling and recompiling changes', () => {
+        const v1Bytes = Uint8Array.from(messageBytes);
+        v1Bytes[0] = 0x81;
+
+        const recompiled = TransactionMessage.decompile(
+          MessageV1.deserialize(v1Bytes),
+        )
+          .compileToV1Message()
+          .serialize();
+
+        expect(recompiled).not.toEqual(v1Bytes);
+      });
+
+      it('re-serializes byte for byte', async () => {
+        const decoded = await TransactionV2.from(wire);
+
+        expect(decoded.serializeMessage()).toEqual(messageBytes);
+        expect(decoded.serialize()).toEqual(wire);
+        expect(await decoded.verifySignatures()).toBe(true);
+      });
+
+      it('discards signatures when setting a field recompiles different bytes', async () => {
+        const decoded = await TransactionV2.from(wire);
+
+        decoded.feePayer = ed25519Payer.publicKey;
+
+        expect(decoded.serializeMessage()).not.toEqual(messageBytes);
+        expect(decoded.signatures.map(({signature}) => signature)).toEqual([
+          null,
+          null,
+        ]);
+      });
+
+      it('co-signs the original message bytes', async () => {
+        const decoded = await TransactionV2.from(wire);
+
+        await decoded.partialSign(mlDsaCosigner);
+        await decoded.partialSign(ed25519Payer);
+
+        const reserialized = decoded.serialize();
+        expect(await decoded.verifySignatures()).toBe(true);
+        // Ed25519 signing is deterministic; ML-DSA-44 signing is hedged.
+        const mlDsaSignatureStart =
+          messageBytes.length + ED25519_ENTRY_LENGTH + 2 + 1312;
+        expect(reserialized.subarray(0, mlDsaSignatureStart)).toEqual(
+          wire.subarray(0, mlDsaSignatureStart),
+        );
+        expect(
+          (await TransactionV2.from(reserialized)).serializeMessage(),
+        ).toEqual(messageBytes);
+      });
+    });
+  });
+
+  describe('mutation', () => {
+    async function signedTransaction() {
+      return await buildSigned(
+        mlDsaPayer.signerAddress,
+        [mlDsaPayer],
+        transfer(mlDsaPayer.signerAddress),
+      );
+    }
+
+    it.each([
+      [
+        'adding an instruction',
+        (transaction: TransactionV2) => {
+          transaction.add(memo(mlDsaPayer.signerAddress));
+        },
+      ],
+      [
+        'setting the config',
+        (transaction: TransactionV2) => {
+          transaction.setConfig({computeUnitLimit: 1});
+        },
+      ],
+      [
+        'setting another fee payer',
+        (transaction: TransactionV2) => {
+          transaction.feePayer = ed25519Payer.publicKey;
+        },
+      ],
+      [
+        'setting another recent blockhash',
+        (transaction: TransactionV2) => {
+          transaction.recentBlockhash = OTHER_BLOCKHASH;
+        },
+      ],
+    ])('discards signatures after %s', async (_, mutate) => {
+      const transaction = await signedTransaction();
+
+      mutate(transaction);
+
+      expect(
+        transaction.signatures.every(({signature}) => signature === null),
+      ).toBe(true);
+      expect(() => transaction.serialize()).toThrow('Missing signature');
+    });
+
+    it('keeps signatures when setting fields leaves the message bytes unchanged', async () => {
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(mlDsaPayer.signerAddress));
+      await transaction.sign(mlDsaPayer);
+      const wire = transaction.serialize();
+
+      transaction.feePayer = mlDsaPayer.signerAddress;
+      transaction.recentBlockhash = RECENT_BLOCKHASH;
+      transaction.setConfig(undefined);
+
+      expect(transaction.serialize()).toEqual(wire);
+    });
+
+    it('keeps the signatures of a decoded transaction whose recompiled bytes are identical', async () => {
+      const wire = (await signedTransaction()).serialize();
+      const decoded = await TransactionV2.from(wire);
+
+      decoded.feePayer = mlDsaPayer.signerAddress;
+
+      expect(decoded.serialize()).toEqual(wire);
+    });
+
+    it('discards signatures after a held instruction object changes', async () => {
+      const instruction = memo(mlDsaPayer.signerAddress);
+      const transaction = await buildSigned(
+        mlDsaPayer.signerAddress,
+        [mlDsaPayer],
+        instruction,
+      );
+
+      instruction.data = Uint8Array.of(1);
+
+      expect(transaction.signatures[0]?.signature).toBeNull();
+    });
+
+    it('recompiles a decoded transaction once it changes', async () => {
+      const wire = (await signedTransaction()).serialize();
+      const decoded = await TransactionV2.from(wire);
+      const before = decoded.serializeMessage();
+
+      decoded.setConfig({computeUnitLimit: 1});
+
+      expect(decoded.serializeMessage()).not.toEqual(before);
+      expect(decoded.message.transactionConfig).toEqual({
+        computeUnitLimit: 1,
+      });
+      expect(decoded.signatures[0]?.signature).toBeNull();
+    });
+  });
+
+  describe('rejects', () => {
+    let mlDsaWire: Uint8Array;
+    let messageLength: number;
+
+    beforeAll(async () => {
+      const transaction = await buildSigned(
+        mlDsaPayer.signerAddress,
+        [mlDsaPayer],
+        transfer(mlDsaPayer.signerAddress),
+      );
+      mlDsaWire = transaction.serialize();
+      messageLength = transaction.serializeMessage().length;
+    });
+
+    it('an unknown signature scheme', async () => {
+      const wire = Uint8Array.from(mlDsaWire);
+      wire[messageLength] = 0x02;
+
+      await expect(TransactionV2.from(wire)).rejects.toThrow(
+        'Typed signature 0 has unknown signature scheme 0x02',
+      );
+    });
+
+    it('a truncated typed signature', async () => {
+      await expect(
+        TransactionV2.from(mlDsaWire.subarray(0, -1)),
+      ).rejects.toThrow('Typed signature 0 is truncated');
+    });
+
+    it('a missing typed signature', async () => {
+      await expect(
+        TransactionV2.from(mlDsaWire.subarray(0, messageLength)),
+      ).rejects.toThrow('Typed signature 0 is missing');
+    });
+
+    it('trailing bytes', async () => {
+      await expect(
+        TransactionV2.from(concat(mlDsaWire, Uint8Array.of(0))),
+      ).rejects.toThrow('Found 1 trailing bytes after the typed signatures');
+    });
+
+    it('a v1 transaction', async () => {
+      const message = MessageV1.compile({
+        instructions: [transfer(ed25519Payer.publicKey)],
+        payerKey: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      });
+      const v1 = new VersionedTransaction(message);
+      await v1.sign([ed25519Payer]);
+
+      await expect(TransactionV2.from(v1.serialize())).rejects.toThrow(
+        'Expected v2 transaction version byte 0x82 but found 0x81',
+      );
+    });
+
+    it('a bump that does not derive the signer address', async () => {
+      const wire = Uint8Array.from(mlDsaWire);
+      wire[messageLength + 1] = mlDsaPayer.bump - 1;
+
+      await expect(TransactionV2.from(wire)).rejects.toThrow(
+        `ML-DSA-44 public key and bump ${mlDsaPayer.bump - 1} do not derive signer ${mlDsaPayer.signerAddress.toBase58()}`,
+      );
+    });
+
+    it('a public key that does not derive the signer address', async () => {
+      const wire = Uint8Array.from(mlDsaWire);
+      wire[messageLength + 2] = wire[messageLength + 2]! ^ 0xff;
+
+      await expect(TransactionV2.from(wire)).rejects.toThrow(
+        'do not derive signer',
+      );
+    });
+
+    it('an added signature from another ML-DSA-44 key', async () => {
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(mlDsaPayer.signerAddress));
+
+      await expect(
+        transaction.addSignature(mlDsaPayer.signerAddress, {
+          bump: mlDsaCosigner.bump,
+          mlDsaPublicKey: mlDsaCosigner.mlDsaPublicKey,
+          scheme: 'ml-dsa-44',
+          signature: mlDsaCosigner.signBytes(transaction.serializeMessage()),
+        }),
+      ).rejects.toThrow('do not derive signer');
+    });
+
+    it('an added signature for a signer that is not required', async () => {
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(mlDsaPayer.signerAddress));
+
+      await expect(
+        transaction.addSignature(ed25519Cosigner.publicKey, {
+          scheme: 'ed25519',
+          signature: new Uint8Array(64),
+        }),
+      ).rejects.toThrow(
+        `unknown signer: ${ed25519Cosigner.publicKey.toBase58()}`,
+      );
+    });
+
+    it('signing with a key that is not a required signer', async () => {
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(mlDsaPayer.signerAddress));
+
+      await expect(transaction.partialSign(mlDsaCosigner)).rejects.toThrow(
+        `unknown signer: ${mlDsaCosigner.signerAddress.toBase58()}`,
+      );
+    });
+
+    it('serializing with a missing signature', async () => {
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(
+        transfer(mlDsaPayer.signerAddress),
+        memo(ed25519Cosigner.publicKey),
+      );
+      await transaction.partialSign(mlDsaPayer);
+
+      expect(() => transaction.serialize()).toThrow(
+        `Missing signature for signer(s) [${ed25519Cosigner.publicKey.toBase58()}]`,
+      );
+    });
+
+    it('more than 12 signers', async () => {
+      const cosigners = await Promise.all(
+        Array.from({length: 12}, (_, index) =>
+          Keypair.fromSeed(new Uint8Array(32).fill(100 + index)),
+        ),
+      );
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(...cosigners.map(cosigner => memo(cosigner.publicKey)));
+
+      expect(() => transaction.serializeMessage()).toThrow(
+        'v2 transactions require 1 to 12 signers but found 13',
+      );
+    });
+
+    it('wire bytes over the size limit', async () => {
+      const wire = new Uint8Array(MAX_TRANSACTION_V2_SIZE + 1);
+      wire[0] = 0x82;
+
+      await expect(TransactionV2.from(wire)).rejects.toThrow(
+        'Transaction too large: 8193 > 8192 bytes',
+      );
+    });
+  });
+
+  describe('signing', () => {
+    function unsignedMixed() {
+      return new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(
+        transfer(mlDsaPayer.signerAddress),
+        memo(ed25519Cosigner.publicKey),
+      );
+    }
+
+    it('keeps existing signatures in partialSign', async () => {
+      const transaction = unsignedMixed();
+      await transaction.partialSign(mlDsaPayer);
+
+      await transaction.partialSign(ed25519Cosigner);
+
+      expect(await transaction.verifySignatures()).toBe(true);
+    });
+
+    it('discards existing signatures in sign', async () => {
+      const transaction = unsignedMixed();
+      await transaction.partialSign(mlDsaPayer, ed25519Cosigner);
+
+      await transaction.sign(ed25519Cosigner);
+
+      const [payer, cosigner] = transaction.signatures;
+      expect(payer?.signature).toBeNull();
+      expect(cosigner?.signature?.scheme).toBe('ed25519');
+    });
+
+    it('signs once for a signer passed twice', async () => {
+      const transaction = unsignedMixed();
+
+      await transaction.sign(mlDsaPayer, ed25519Cosigner, mlDsaPayer);
+
+      expect(await transaction.verifySignatures()).toBe(true);
+    });
+
+    it('keeps both signatures of overlapping partialSign calls', async () => {
+      const transaction = unsignedMixed();
+
+      await Promise.all([
+        transaction.partialSign(ed25519Cosigner),
+        transaction.partialSign(mlDsaPayer),
+      ]);
+
+      expect(await transaction.verifySignatures()).toBe(true);
+    });
+
+    it('keeps the message bytes when a signer changes the bytes it is given', async () => {
+      const signed = unsignedMixed();
+      await signed.sign(mlDsaPayer, ed25519Cosigner);
+      const decoded = await TransactionV2.from(signed.serialize());
+      const meddlingCosigner: Ed25519Signer = {
+        publicKey: ed25519Cosigner.publicKey,
+        signBytes: async message => {
+          const signature = await ed25519Cosigner.signBytes(message);
+          message.fill(0);
+          return signature;
+        },
+      };
+
+      await decoded.partialSign(meddlingCosigner);
+
+      expect(decoded.serializeMessage()).toEqual(signed.serializeMessage());
+      expect(await decoded.verifySignatures()).toBe(true);
+    });
+
+    it('rejects an Ed25519 signer that returns a signature of the wrong length', async () => {
+      const transaction = unsignedMixed();
+      const shortCosigner: Ed25519Signer = {
+        publicKey: ed25519Cosigner.publicKey,
+        signBytes: () => Promise.resolve(new Uint8Array(63)),
+      };
+
+      const pending = transaction.partialSign(shortCosigner);
+
+      await expect(pending).rejects.toThrow(
+        'Ed25519 signature must be 64 bytes but found 63',
+      );
+    });
+  });
+
+  describe('verifySignatures', () => {
+    it('is false for an Ed25519 signature that does not verify', async () => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(ed25519Payer.publicKey));
+      await transaction.addSignature(ed25519Payer.publicKey, {
+        scheme: 'ed25519',
+        signature: new Uint8Array(64),
+      });
+
+      const verified = await transaction.verifySignatures();
+
+      expect(verified).toBe(false);
+    });
+
+    it('is false for an Ed25519 signature on an ML-DSA-44 signer address', async () => {
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(mlDsaPayer.signerAddress));
+      await transaction.addSignature(mlDsaPayer.signerAddress, {
+        scheme: 'ed25519',
+        signature: await ed25519Payer.signBytes(transaction.serializeMessage()),
+      });
+
+      const verified = await transaction.verifySignatures();
+
+      expect(verified).toBe(false);
+    });
+
+    it('ignores a missing signature only when not all are required', async () => {
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(
+        transfer(mlDsaPayer.signerAddress),
+        memo(ed25519Cosigner.publicKey),
+      );
+      await transaction.partialSign(mlDsaPayer);
+
+      const partial = await transaction.verifySignatures(false);
+      const complete = await transaction.verifySignatures();
+
+      expect(partial).toBe(true);
+      expect(complete).toBe(false);
+    });
+  });
+
+  describe('changes while signing', () => {
+    it('rejects a sign whose message changes before it finishes', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const slowCosigner: Ed25519Signer = {
+        publicKey: ed25519Cosigner.publicKey,
+        signBytes: async message => {
+          await gate;
+          return await ed25519Cosigner.signBytes(message);
+        },
+      };
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(
+        transfer(mlDsaPayer.signerAddress),
+        memo(ed25519Cosigner.publicKey),
+      );
+
+      const pending = transaction.sign(mlDsaPayer, slowCosigner);
+      transaction.add(memo(mlDsaPayer.signerAddress));
+      release();
+
+      await expect(pending).rejects.toThrow(
+        'Transaction changed while it was being signed',
+      );
+      expect(transaction.signatures.map(({signature}) => signature)).toEqual([
+        null,
+        null,
+      ]);
+    });
+
+    it('rejects an addSignature whose message changes before it finishes', async () => {
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(memo(ed25519Cosigner.publicKey));
+      const signature = await ed25519Cosigner.signBytes(
+        transaction.serializeMessage(),
+      );
+
+      const rejected = expect(
+        transaction.addSignature(ed25519Cosigner.publicKey, {
+          scheme: 'ed25519',
+          signature,
+        }),
+      ).rejects.toThrow('Transaction changed while it was being signed');
+      transaction.feePayer = ed25519Cosigner.publicKey;
+      await transaction.partialSign(ed25519Cosigner);
+      await rejected;
+
+      expect(transaction.serialize()).toHaveLength(
+        transaction.serializeMessage().length + ED25519_ENTRY_LENGTH,
+      );
+      expect(await transaction.verifySignatures()).toBe(true);
+    });
+  });
+
+  describe('size limit', () => {
+    async function twoMlDsaSigners(memoLength: number) {
+      return await buildSigned(
+        mlDsaPayer.signerAddress,
+        [mlDsaPayer, mlDsaCosigner],
+        transfer(mlDsaPayer.signerAddress),
+        memo(mlDsaCosigner.signerAddress, new Uint8Array(memoLength)),
+      );
+    }
+
+    it('fits two ML-DSA-44 signers with a 724-byte message', async () => {
+      const unpadded = (await twoMlDsaSigners(0)).serializeMessage().length;
+      const transaction = await twoMlDsaSigners(724 - unpadded);
+
+      const wire = transaction.serialize();
+
+      expect(transaction.serializeMessage()).toHaveLength(724);
+      expect(wire).toHaveLength(MAX_TRANSACTION_V2_SIZE);
+      expect((await TransactionV2.from(wire)).serialize()).toEqual(wire);
+    });
+
+    it('rejects two ML-DSA-44 signers with a 725-byte message', async () => {
+      const unpadded = (await twoMlDsaSigners(0)).serializeMessage().length;
+      const transaction = await twoMlDsaSigners(725 - unpadded);
+
+      expect(() => transaction.serialize()).toThrow(
+        'Transaction too large: 8193 > 8192 bytes',
+      );
+    });
+  });
+});
