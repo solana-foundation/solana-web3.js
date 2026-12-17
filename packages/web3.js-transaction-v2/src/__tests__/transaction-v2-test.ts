@@ -64,6 +64,50 @@ function concat(...parts: Uint8Array[]): Uint8Array {
   return Uint8Array.from(parts.flatMap(part => [...part]));
 }
 
+/** The ML-DSA-44 secret key of `keypair`, re-derived from its seed. */
+async function mlDsaSecretKey(keypair: MlDsa44Keypair): Promise<Uint8Array> {
+  const xi = await crypto.subtle.digest(
+    'SHA-256',
+    Uint8Array.from([
+      ...new TextEncoder().encode('solana-ml-dsa-44-key-derive-v1'),
+      ...keypair.seed,
+    ]),
+  );
+  const {secretKey} = await ML_DSA_44.generateKeyPair(new Uint8Array(xi));
+  return secretKey;
+}
+
+/**
+ * The highest bump below `keypair.bump` that derives an off-curve signer
+ * address from its ML-DSA-44 public key, with that address.
+ */
+async function findNonCanonicalSignerAddress(
+  keypair: MlDsa44Keypair,
+): Promise<[PublicKey, number]> {
+  const seeds = [
+    new TextEncoder().encode('typed-signer'),
+    Uint8Array.of(0x01),
+    new Uint8Array(
+      await crypto.subtle.digest(
+        'SHA-256',
+        Uint8Array.from(keypair.mlDsaPublicKey),
+      ),
+    ),
+  ];
+  for (let bump = keypair.bump - 1; bump >= 0; bump--) {
+    try {
+      const address = await PublicKey.createProgramAddress(
+        [...seeds, Uint8Array.of(bump)],
+        SystemProgram.programId,
+      );
+      return [address, bump];
+    } catch {
+      // On-curve addresses are not typed signer addresses.
+    }
+  }
+  throw new Error('No non-canonical bump derives an off-curve address');
+}
+
 async function buildSigned(
   feePayer: PublicKey,
   signers: Array<Keypair | MlDsa44Keypair>,
@@ -199,6 +243,7 @@ describe('TransactionV2', () => {
           entry.subarray(1314),
           message,
           mlDsaPayer.mlDsaPublicKey,
+          mlDsaPayer.signerAddress.toBytes(),
         ),
       ).toBe(true);
       expect(
@@ -330,27 +375,33 @@ describe('TransactionV2', () => {
     });
 
     it('accepts a non-canonical bump that derives an off-curve address', async () => {
-      const seeds = [
-        new TextEncoder().encode('typed-signer'),
-        Uint8Array.of(0x01),
-        new Uint8Array(
-          await crypto.subtle.digest(
-            'SHA-256',
-            Uint8Array.from(mlDsaPayer.mlDsaPublicKey),
-          ),
+      const [signerAddress, bump] =
+        await findNonCanonicalSignerAddress(mlDsaPayer);
+      const secretKey = await mlDsaSecretKey(mlDsaPayer);
+      const transaction = new TransactionV2({
+        feePayer: signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(signerAddress));
+      await transaction.addSignature(signerAddress, {
+        bump,
+        mlDsaPublicKey: mlDsaPayer.mlDsaPublicKey,
+        scheme: 'ml-dsa-44',
+        signature: await ML_DSA_44.sign(
+          transaction.serializeMessage(),
+          secretKey,
+          signerAddress.toBytes(),
         ),
-      ];
-      const candidates: Array<[PublicKey, number]> = [];
-      for (let bump = mlDsaPayer.bump - 1; bump >= 0; bump--) {
-        await PublicKey.createProgramAddress(
-          [...seeds, Uint8Array.of(bump)],
-          SystemProgram.programId,
-        ).then(
-          address => candidates.push([address, bump]),
-          () => {},
-        );
-      }
-      const [signerAddress, bump] = candidates[0]!;
+      });
+
+      const decoded = await TransactionV2.from(transaction.serialize());
+
+      expect(decoded.signatures[0]?.signature).toMatchObject({bump});
+      expect(await decoded.verifySignatures()).toBe(true);
+    });
+
+    it('does not verify a signature made for the address of another bump', async () => {
+      const [signerAddress, bump] =
+        await findNonCanonicalSignerAddress(mlDsaPayer);
       const transaction = new TransactionV2({
         feePayer: signerAddress,
         recentBlockhash: RECENT_BLOCKHASH,
@@ -362,10 +413,9 @@ describe('TransactionV2', () => {
         signature: await mlDsaPayer.signBytes(transaction.serializeMessage()),
       });
 
-      const decoded = await TransactionV2.from(transaction.serialize());
+      const valid = await transaction.verifySignatures();
 
-      expect(decoded.signatures[0]?.signature).toMatchObject({bump});
-      expect(await decoded.verifySignatures()).toBe(true);
+      expect(valid).toBe(false);
     });
 
     describe('with writable accounts in an order compilation would change', () => {
@@ -853,6 +903,25 @@ describe('TransactionV2', () => {
       const verified = await transaction.verifySignatures();
 
       expect(verified).toBe(false);
+    });
+
+    it('is false for an ML-DSA-44 signature made with an empty context', async () => {
+      const secretKey = await mlDsaSecretKey(mlDsaPayer);
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(mlDsaPayer.signerAddress));
+      await transaction.addSignature(mlDsaPayer.signerAddress, {
+        bump: mlDsaPayer.bump,
+        mlDsaPublicKey: mlDsaPayer.mlDsaPublicKey,
+        scheme: 'ml-dsa-44',
+        signature: await ML_DSA_44.sign(
+          transaction.serializeMessage(),
+          secretKey,
+        ),
+      });
+
+      expect(await transaction.verifySignatures()).toBe(false);
     });
 
     it('ignores a missing signature only when not all are required', async () => {

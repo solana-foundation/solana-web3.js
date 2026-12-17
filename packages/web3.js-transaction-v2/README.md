@@ -87,6 +87,8 @@ await transaction.addSignature(owner.publicKey, {
 });
 ```
 
+An ML-DSA-44 signature made elsewhere must use the pure ML-DSA variant with the signer's 32-byte address as its context string, as `MlDsa44Keypair.signBytes` does.
+
 `transaction.signatures` lists each required signer's `publicKey` in address order with its `signature`, or `null` where it is missing.
 
 ### Reading and co-signing
@@ -123,7 +125,7 @@ Ed25519:    0x00 | signature (64)                                    = 65 B
 ML-DSA-44:  0x01 | bump (1) | public key (1,312) | signature (2,420) = 3,734 B
 ```
 
-An ML-DSA-44 signer's address is the off-curve System Program address derived from the seeds `"typed-signer"`, `[0x01]`, `sha256(public_key)` and `[bump]`; `MlDsa44Keypair` uses the canonical bump. `fromSeed` derives the key as `ML-DSA.KeyGen_internal(sha256("solana-ml-dsa-44-key-derive-v1" || seed))`, and signatures use the pure ML-DSA variant with an empty context. Key generation, signing and verification use `ML_DSA_44` from [`@solana/web3.js-signature-schemes`](../web3.js-signature-schemes/README.md).
+An ML-DSA-44 signer's address is the off-curve System Program address derived from the seeds `"typed-signer"`, `[0x01]`, `sha256(public_key)` and `[bump]`; `MlDsa44Keypair` uses the canonical bump. `fromSeed` derives the key as `ML-DSA.KeyGen_internal(sha256("solana-ml-dsa-44-key-derive-v1" || seed))`, and, as SIMD-0759 requires, signatures use the pure ML-DSA variant with the signer's 32-byte address as the context string, so a signature made for one bump's address is never valid for another. Key generation, signing and verification use `ML_DSA_44` from [`@solana/web3.js-signature-schemes`](../web3.js-signature-schemes/README.md).
 
 ## Unsettled
 

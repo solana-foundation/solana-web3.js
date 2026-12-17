@@ -139,10 +139,15 @@ export class MlDsa44Keypair {
 
   /**
    * Sign `message` with ML-DSA.Sign as SIMD-0759 requires: the pure variant
-   * with an empty context string. Signing is hedged, so each call returns a
-   * different 2,420-byte signature.
+   * with the 32 bytes of {@link MlDsa44Keypair.signerAddress} as its context
+   * string. Signing is hedged, so each call returns a different 2,420-byte
+   * signature.
    */
   async signBytes(message: Uint8Array): Promise<Uint8Array> {
-    return await ML_DSA_44.sign(message, this.#mlDsaSecretKey);
+    return await ML_DSA_44.sign(
+      message,
+      this.#mlDsaSecretKey,
+      this.signerAddress.toBytes(),
+    );
   }
 }

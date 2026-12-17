@@ -241,8 +241,10 @@ export class TransactionV2 {
    * Add an externally created signature for a required signer.
    *
    * An ML-DSA-44 signature is rejected unless its public key and bump derive
-   * `signer`. The signature itself is checked by
-   * {@link TransactionV2.verifySignatures}.
+   * `signer`. It must be made with the pure ML-DSA variant over
+   * {@link TransactionV2.serializeMessage} with the 32 bytes of `signer` as
+   * its context string, as {@link MlDsa44Keypair.signBytes} does. The
+   * signature itself is checked by {@link TransactionV2.verifySignatures}.
    */
   async addSignature(
     signer: PublicKey,
@@ -570,6 +572,7 @@ async function verifyTypedSignature(
       signature.signature,
       message,
       signature.mlDsaPublicKey,
+      signer.toBytes(),
     );
   }
   try {
