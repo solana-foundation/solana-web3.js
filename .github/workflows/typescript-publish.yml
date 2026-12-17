@@ -35,16 +35,19 @@ env:
   PUBLISH_PACKAGES: |
     web3.js
     wallet-adapter
+  # 'true' on an experimental/* branch. Such a run publishes a snapshot of the branch under
+  # the 'experimental' dist-tag, with no version bump commit, git tag or GitHub release.
+  IS_EXPERIMENTAL: ${{ startsWith(github.ref, 'refs/heads/experimental/') }}
 
 jobs:
   guard-branch:
     name: Guard allowed source branch for publish
     runs-on: ubuntu-latest
     steps:
-      - name: Fail if workflow_dispatch is not on main
+      - name: Fail if workflow_dispatch is not on main or experimental/*
         run: |
-          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
-            echo "::error::Publish must be run from main. Current ref: ${{ github.ref }}"
+          if [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$IS_EXPERIMENTAL" != "true" ]; then
+            echo "::error::Publish must be run from main or an experimental/* branch. Current ref: $GITHUB_REF"
             exit 1
           fi
 
@@ -58,7 +61,22 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Write snapshot preview to job summary
+        if: ${{ env.IS_EXPERIMENTAL == 'true' }}
+        env:
+          DRY_RUN: ${{ github.event.inputs.dry-run }}
+        run: |
+          {
+            echo "## Experimental snapshot preview"
+            echo ""
+            echo "- **Branch**: \`${GITHUB_REF_NAME}\`"
+            echo "- **Commit**: \`${GITHUB_SHA}\`"
+            echo "- **dist-tag**: \`experimental\`"
+            echo "- **Dry run**: \`${DRY_RUN}\`"
+          } >> $GITHUB_STEP_SUMMARY
+
       - name: Write release preview to job summary
+        if: ${{ env.IS_EXPERIMENTAL != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DIST_TAG: ${{ github.event.inputs.dist-tag }}
@@ -95,7 +113,8 @@ jobs:
     name: Publish Packages
     runs-on: ubuntu-latest
     needs: preview-release
-    environment: release
+    # The env context is not available here, so the ref is tested directly.
+    environment: ${{ startsWith(github.ref, 'refs/heads/experimental/') && 'release-experimental' || 'release' }}
     env:
       NPM_CONFIG_PROVENANCE: true
 
@@ -130,6 +149,34 @@ jobs:
           echo "packages=$PACKAGES" >> $GITHUB_OUTPUT
           echo "Target packages: $PACKAGES"
 
+      - name: Set experimental snapshot version
+        if: ${{ env.IS_EXPERIMENTAL == 'true' }}
+        run: |
+          # A snapshot publishes as <web3.js version>-experimental.<run number>. The version is
+          # written to the working tree only, where the build, the tarball names and the packed
+          # manifests pick it up. Ranges between the published packages are pinned to it too,
+          # because a range such as ^3.0.0 never matches a prerelease of a later version.
+          BASE_VERSION=$(node -p "require('./packages/web3.js/package.json').version")
+          VERSION="${BASE_VERSION}-experimental.${GITHUB_RUN_NUMBER}"
+          node -e '
+            const fs = require("fs");
+            const [version, ...pkgs] = process.argv.slice(1);
+            for (const pkg of pkgs) {
+              const file = `packages/${pkg}/package.json`;
+              const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+              manifest.version = version;
+              for (const field of ["dependencies", "peerDependencies"]) {
+                for (const sibling of pkgs) {
+                  if (manifest[field]?.[`@solana/${sibling}`]) manifest[field][`@solana/${sibling}`] = version;
+                }
+              }
+              fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n");
+            }
+          ' "$VERSION" ${{ steps.targets.outputs.packages }}
+          # Read by the web3.js build, tests and prepack in the steps that follow.
+          echo "WEB3JS_EXPERIMENTAL=1" >> $GITHUB_ENV
+          echo "Snapshot version: $VERSION"
+
       - name: Get version and check consistency
         id: version
         run: |
@@ -156,7 +203,8 @@ jobs:
           # SemVer: MAJOR.MINOR.PATCH[-IDENTIFIER[.N]]. With dist-tag 'auto', the prerelease
           # identifier becomes the npm dist-tag (e.g. 3.0.0-rc.1 -> rc) and stable versions
           # publish under 'latest'. Any other choice overrides that derivation, e.g. 'next'
-          # ships a stable version without moving 'latest'.
+          # ships a stable version without moving 'latest'. An experimental snapshot always
+          # publishes under 'experimental', whatever was requested.
           if [[ "$VERSION" == *"-"* ]]; then
             IS_PRERELEASE=true
             DERIVED_TAG="${VERSION#*-}"
@@ -166,7 +214,9 @@ jobs:
             DERIVED_TAG=latest
           fi
 
-          if [ "$REQUESTED_TAG" == "auto" ]; then
+          if [ "$IS_EXPERIMENTAL" == "true" ]; then
+            NPM_TAG=experimental
+          elif [ "$REQUESTED_TAG" == "auto" ]; then
             NPM_TAG="$DERIVED_TAG"
           else
             NPM_TAG="$REQUESTED_TAG"
@@ -380,7 +430,7 @@ jobs:
           echo "✓ published ${PUBLISHED} packages"
 
       - name: Create and push tag
-        if: ${{ github.event.inputs.dry-run != 'true' }}
+        if: ${{ github.event.inputs.dry-run != 'true' && env.IS_EXPERIMENTAL != 'true' }}
         run: |
           TAG="v${{ steps.version.outputs.version }}"
           if git rev-parse "$TAG" >/dev/null 2>&1; then
@@ -393,7 +443,7 @@ jobs:
 
       - name: Resolve previous tag
         id: prev_tag
-        if: ${{ github.event.inputs.dry-run != 'true' }}
+        if: ${{ github.event.inputs.dry-run != 'true' && env.IS_EXPERIMENTAL != 'true' }}
         run: |
           CURRENT_TAG="v${{ steps.version.outputs.version }}"
           PREV_TAG=$(git tag -l 'v*' --sort=-version:refname | grep -v "^${CURRENT_TAG}$" | head -1 || true)
@@ -401,7 +451,7 @@ jobs:
           echo "Previous tag: ${PREV_TAG:-<none>}"
 
       - name: Create GitHub Release
-        if: ${{ github.event.inputs.dry-run != 'true' }}
+        if: ${{ github.event.inputs.dry-run != 'true' && env.IS_EXPERIMENTAL != 'true' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           PACKAGES: ${{ steps.targets.outputs.packages }}
@@ -481,6 +531,9 @@ jobs:
             echo ""
             echo "**Version**: \`${VERSION}\`"
             echo "**npm tag**: \`${NPM_TAG}\`"
+            if [ "$IS_EXPERIMENTAL" == "true" ]; then
+              echo "**Commit**: \`${GITHUB_SHA}\`"
+            fi
             echo ""
             echo "| Package | npm |"
             echo "|---------|-----|"
@@ -492,6 +545,12 @@ jobs:
 
           if [ "$DRY_RUN" == "true" ]; then
             echo "Mode: **dry run** (OIDC + tarballs validated, nothing published)" >> $GITHUB_STEP_SUMMARY
+          elif [ "$IS_EXPERIMENTAL" == "true" ]; then
+            {
+              echo "Published to npm as an experimental snapshot. No git tag or GitHub release is created."
+              echo ""
+              echo "Install: \`npm i @solana/web3.js@experimental\`"
+            } >> $GITHUB_STEP_SUMMARY
           else
             {
               echo "Published to npm."
