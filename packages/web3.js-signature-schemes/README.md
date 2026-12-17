@@ -26,6 +26,16 @@ const signature = await FALCON_512.sign(message, secretKey);
 const valid = await FALCON_512.verify(signature, message, publicKey);
 ```
 
+## Experimental build of `@solana/web3.js`
+
+Building `@solana/web3.js` with `WEB3JS_EXPERIMENTAL=1` set bundles this package, with `@noble/post-quantum`, into its entry point. That build exports everything here from the root alongside the regular API:
+
+```ts
+import {Keypair, ML_DSA_44} from '@solana/web3.js';
+```
+
+Without the variable, `@solana/web3.js` builds without any of this package.
+
 ## Schemes
 
 | Export              | Standard       | Family         | Seed | Public key | Secret key | Signature |

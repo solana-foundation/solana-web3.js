@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.d.json",
+  "compilerOptions": {
+    "rootDir": ".."
+  },
+  "exclude": []
+}
