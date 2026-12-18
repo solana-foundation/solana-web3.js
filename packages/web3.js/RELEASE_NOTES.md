@@ -72,6 +72,7 @@ These notes summarize the user-facing changes that landed since 1.98.4.
 - Verification is now WebCrypto/Kit-backed and async-only.
 - `sendAndConfirmTransaction(...)` now confirms with the durable-nonce strategy whenever `nonceInfo` is set, even if the transaction still carries `recentBlockhash` and `lastValidBlockHeight`. Previously, stale blockheight fields left on a reused `Transaction` could produce a false `TransactionExpiredBlockheightExceededError` after the nonce-backed transaction had already landed.
 - Transaction and message internals were normalized around `Uint8Array`, including instruction data, signatures, serialization, and deserialization.
+- Deserializing legacy and v0 transactions and messages (`Transaction.from(...)`, `Message.from(...)`, `MessageV0.deserialize(...)`, `VersionedMessage.deserialize(...)`, `VersionedTransaction.deserialize(...)`) and validator info (`ValidatorInfo.fromConfigData(...)`) throws a `SolanaError` with code `SOLANA_ERROR__CODECS__INVALID_BYTE_LENGTH` when a shortvec length prefix is not minimally encoded, such as `[0x81, 0x00]` for a length of 1, matching Agave's `short_vec` decoder. 1.98.4 accepted these encodings.
 - Buffer-backed public APIs now accept `Uint8Array`, sliced views, and `Array<number>` more consistently.
 
 ### Programs and decoders
