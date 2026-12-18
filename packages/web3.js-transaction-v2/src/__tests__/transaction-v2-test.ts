@@ -135,6 +135,41 @@ function referenceV2Transaction(): TransactionV2 {
     .setConfig({computeUnitLimit: 10_000});
 }
 
+/** An address that no test keypair or program uses. */
+function otherAddress(index: number) {
+  return new PublicKey(
+    Uint8Array.from({length: 32}, (_, byte) => byte + index),
+  );
+}
+
+/** An instruction that references `count` read-only accounts. */
+function readAccounts(count: number, address = otherAddress) {
+  return new TransactionInstruction({
+    keys: Array.from({length: count}, (_, index) => ({
+      isSigner: false,
+      isWritable: false,
+      pubkey: address(index),
+    })),
+    programId: MEMO_PROGRAM_ID,
+  });
+}
+
+/**
+ * A v2 wire transaction of `message` that {@link ed25519Payer} signs in every
+ * signer slot.
+ */
+async function signedByPayer(message: MessageV1): Promise<Uint8Array> {
+  const messageBytes = message.serialize();
+  messageBytes[0] = 0x82;
+  const signature = await ed25519Payer.signBytes(messageBytes);
+  return concat(
+    messageBytes,
+    ...Array.from({length: message.header.numRequiredSignatures}, () =>
+      concat(Uint8Array.of(0x00), signature),
+    ),
+  );
+}
+
 async function buildSigned(
   feePayer: PublicKey,
   signers: Array<Keypair | MlDsa44Keypair>,
@@ -886,6 +921,170 @@ describe('TransactionV2', () => {
       );
     });
 
+    it('building with more than 64 account addresses', () => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(readAccounts(63));
+
+      expect(() => transaction.serializeMessage()).toThrow(
+        'v2 transactions support at most 64 account addresses but found 65',
+      );
+    });
+
+    it('building an instruction with more than 255 accounts', () => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(readAccounts(256, () => RECIPIENT));
+
+      expect(() => transaction.serializeMessage()).toThrow(
+        'v2 transactions support at most 255 accounts per instruction but instruction 0 has 256',
+      );
+    });
+
+    it('parsing more than 64 account addresses', async () => {
+      const staticAccountKeys = [
+        ed25519Payer.publicKey,
+        ...Array.from({length: 63}, (_, index) => otherAddress(index)),
+        MEMO_PROGRAM_ID,
+      ];
+      const wire = await signedByPayer(
+        new MessageV1({
+          compiledInstructions: [
+            {
+              accountKeyIndexes: [],
+              data: new Uint8Array(0),
+              programIdIndex: 64,
+            },
+          ],
+          header: {
+            numReadonlySignedAccounts: 0,
+            numReadonlyUnsignedAccounts: 64,
+            numRequiredSignatures: 1,
+          },
+          recentBlockhash: RECENT_BLOCKHASH,
+          staticAccountKeys,
+        }),
+      );
+
+      await expect(TransactionV2.from(wire)).rejects.toThrow(
+        'v2 transactions support at most 64 account addresses but found 65',
+      );
+    });
+
+    it('parsing more than 64 instructions', async () => {
+      const wire = await signedByPayer(
+        new MessageV1({
+          compiledInstructions: Array.from({length: 65}, () => ({
+            accountKeyIndexes: [],
+            data: new Uint8Array(0),
+            programIdIndex: 1,
+          })),
+          header: {
+            numReadonlySignedAccounts: 0,
+            numReadonlyUnsignedAccounts: 1,
+            numRequiredSignatures: 1,
+          },
+          recentBlockhash: RECENT_BLOCKHASH,
+          staticAccountKeys: [ed25519Payer.publicKey, MEMO_PROGRAM_ID],
+        }),
+      );
+
+      await expect(TransactionV2.from(wire)).rejects.toThrow(
+        'v2 transactions support at most 64 instructions but found 65',
+      );
+    });
+
+    it('duplicate signer addresses', async () => {
+      const wire = await signedByPayer(
+        new MessageV1({
+          compiledInstructions: [
+            {
+              accountKeyIndexes: [0, 1],
+              data: new Uint8Array(0),
+              programIdIndex: 2,
+            },
+          ],
+          header: {
+            numReadonlySignedAccounts: 0,
+            numReadonlyUnsignedAccounts: 1,
+            numRequiredSignatures: 2,
+          },
+          recentBlockhash: RECENT_BLOCKHASH,
+          staticAccountKeys: [
+            ed25519Payer.publicKey,
+            ed25519Payer.publicKey,
+            MEMO_PROGRAM_ID,
+          ],
+        }),
+      );
+
+      await expect(TransactionV2.from(wire)).rejects.toThrow(
+        `Duplicate address ${ed25519Payer.publicKey.toBase58()}`,
+      );
+    });
+
+    it('a signer address repeated among the non-signers', async () => {
+      const wire = await signedByPayer(
+        new MessageV1({
+          compiledInstructions: [
+            {
+              accountKeyIndexes: [0],
+              data: new Uint8Array(0),
+              programIdIndex: 1,
+            },
+          ],
+          header: {
+            numReadonlySignedAccounts: 0,
+            numReadonlyUnsignedAccounts: 2,
+            numRequiredSignatures: 1,
+          },
+          recentBlockhash: RECENT_BLOCKHASH,
+          staticAccountKeys: [
+            ed25519Payer.publicKey,
+            MEMO_PROGRAM_ID,
+            ed25519Payer.publicKey,
+          ],
+        }),
+      );
+
+      await expect(TransactionV2.from(wire)).rejects.toThrow(
+        `Duplicate address ${ed25519Payer.publicKey.toBase58()}`,
+      );
+    });
+
+    it('a signer that returns an Ed25519 signature of 64 zero bytes', async () => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(ed25519Payer.publicKey));
+      const signer = {
+        publicKey: ed25519Payer.publicKey,
+        signBytes: () => Promise.resolve(new Uint8Array(64)),
+      };
+
+      await expect(transaction.sign(signer)).rejects.toThrow(
+        'An Ed25519 signature of 64 zero bytes marks a missing signature',
+      );
+    });
+
+    it('an added Ed25519 signature of 64 zero bytes', async () => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(ed25519Payer.publicKey));
+
+      await expect(
+        transaction.addSignature(ed25519Payer.publicKey, {
+          scheme: 'ed25519',
+          signature: new Uint8Array(64),
+        }),
+      ).rejects.toThrow(
+        'An Ed25519 signature of 64 zero bytes marks a missing signature',
+      );
+    });
+
     it('wire bytes over the size limit', async () => {
       const wire = new Uint8Array(DEFAULT_TRANSACTION_V2_SIZE_LIMIT + 1);
       wire[0] = 0x82;
@@ -980,6 +1179,84 @@ describe('TransactionV2', () => {
     });
   });
 
+  describe('partially signed', () => {
+    function unsignedMixed() {
+      return new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(
+        transfer(mlDsaPayer.signerAddress),
+        memo(ed25519Cosigner.publicKey),
+      );
+    }
+
+    it('writes each missing signature as 0x00 and 64 zero bytes', () => {
+      const transaction = unsignedMixed();
+      const message = transaction.serializeMessage();
+
+      const wire = transaction.serialize({requireAllSignatures: false});
+
+      expect(wire).toEqual(
+        concat(message, new Uint8Array(ED25519_ENTRY_LENGTH * 2)),
+      );
+    });
+
+    it('reads 0x00 and 64 zero bytes as a missing signature', async () => {
+      const transaction = unsignedMixed();
+      await transaction.partialSign(ed25519Cosigner);
+      const wire = transaction.serialize({requireAllSignatures: false});
+
+      const decoded = await TransactionV2.from(wire);
+
+      const [payer, cosigner] = decoded.signatures;
+      expect(payer?.signature).toBeNull();
+      expect(cosigner?.signature?.scheme).toBe('ed25519');
+      expect(decoded.serialize({requireAllSignatures: false})).toEqual(wire);
+      expect(await decoded.verifySignatures(false)).toBe(true);
+      expect(() => decoded.serialize()).toThrow(
+        `Missing signature for signer(s) [${mlDsaPayer.signerAddress.toBase58()}]`,
+      );
+    });
+
+    it('is completed by a co-signer of the parsed transaction', async () => {
+      const transaction = unsignedMixed();
+      await transaction.partialSign(mlDsaPayer);
+      const decoded = await TransactionV2.from(
+        transaction.serialize({requireAllSignatures: false}),
+      );
+
+      await decoded.partialSign(ed25519Cosigner);
+
+      expect(await decoded.verifySignatures()).toBe(true);
+      expect(
+        (await TransactionV2.from(decoded.serialize())).serializeMessage(),
+      ).toEqual(transaction.serializeMessage());
+    });
+
+    it('is completed by an ML-DSA-44 signer of the parsed transaction', async () => {
+      const transaction = unsignedMixed();
+      await transaction.partialSign(ed25519Cosigner);
+      const decoded = await TransactionV2.from(
+        transaction.serialize({requireAllSignatures: false}),
+      );
+
+      await decoded.partialSign(mlDsaPayer);
+
+      const [payer] = decoded.signatures;
+      expect(payer?.signature?.scheme).toBe('ml-dsa-44');
+      expect(await decoded.verifySignatures()).toBe(true);
+    });
+
+    it('serializes a fully signed transaction identically with either option', async () => {
+      const transaction = unsignedMixed();
+      await transaction.sign(mlDsaPayer, ed25519Cosigner);
+
+      const partial = transaction.serialize({requireAllSignatures: false});
+
+      expect(partial).toEqual(transaction.serialize());
+    });
+  });
+
   describe('verifySignatures', () => {
     it('is false for an Ed25519 signature that does not verify', async () => {
       const transaction = new TransactionV2({
@@ -988,7 +1265,7 @@ describe('TransactionV2', () => {
       }).add(transfer(ed25519Payer.publicKey));
       await transaction.addSignature(ed25519Payer.publicKey, {
         scheme: 'ed25519',
-        signature: new Uint8Array(64),
+        signature: new Uint8Array(64).fill(1),
       });
 
       const verified = await transaction.verifySignatures();

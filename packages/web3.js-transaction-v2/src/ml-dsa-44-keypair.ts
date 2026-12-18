@@ -1,8 +1,6 @@
+import {ML_DSA_44_SIGNATURE_SCHEME} from '@solana/kit';
 import {PublicKey, SystemProgram} from '@solana/web3.js';
 import {ML_DSA_44} from '@solana/web3.js-signature-schemes';
-
-/** Scheme identifier of ML-DSA-44 in a v2 transaction's typed signatures. */
-export const ML_DSA_44_SCHEME = 0x01;
 
 const SEED_LENGTH = 32;
 const KEY_DERIVATION_PREFIX = new TextEncoder().encode(
@@ -27,7 +25,7 @@ async function getTypedSignerSeeds(
 ): Promise<Uint8Array[]> {
   return [
     TYPED_SIGNER_SEED,
-    Uint8Array.of(ML_DSA_44_SCHEME),
+    Uint8Array.of(ML_DSA_44_SIGNATURE_SCHEME),
     await sha256(mlDsaPublicKey),
   ];
 }

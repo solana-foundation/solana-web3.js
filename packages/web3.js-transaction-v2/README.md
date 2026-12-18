@@ -52,7 +52,7 @@ const transactionId = await connection.sendRawTransaction(
 
 `MlDsa44Keypair.generate()` creates a keypair from a random seed, which `keypair.seed` returns for `MlDsa44Keypair.fromSeed` to restore. `setConfig` follows v1 rules: leaving `computeUnitLimit` or `loadedAccountsDataSizeLimit` unset budgets zero compute units or zero bytes of loaded account data. The reference validator charges 5,000 lamports per signature, whatever its scheme.
 
-`serialize()` requires a signature from every required signer but does not verify them; call `verifySignatures()` first to check every signature against the message.
+`serialize()` requires a signature from every required signer unless given `{requireAllSignatures: false}` (see [Reading and co-signing](#reading-and-co-signing)), and does not verify them; call `verifySignatures()` first to check every signature against the message.
 
 ### Mixed signers
 
@@ -87,17 +87,48 @@ await transaction.addSignature(owner.publicKey, {
 });
 ```
 
-An ML-DSA-44 signature made elsewhere must use the pure ML-DSA variant with the signer's 32-byte address as its context string, as `MlDsa44Keypair.signBytes` does.
+An ML-DSA-44 signature made elsewhere must use the pure ML-DSA variant with the signer's 32-byte address as its context string, as `MlDsa44Keypair.signBytes` does. For a key held elsewhere, Kit's `getTypedSignerAddress({publicKey, scheme: ML_DSA_44_SIGNATURE_SCHEME})` derives that address and its canonical bump from the bare public key. `addSignature` rejects an Ed25519 signature of 64 zero bytes, which the wire format uses for a missing signature.
 
 `transaction.signatures` lists each required signer's `publicKey` in address order with its `signature`, or `null` where it is missing.
 
 ### Reading and co-signing
 
-`await TransactionV2.from(bytes)` parses a wire transaction. Unlike the legacy `Transaction.from`, it is async. The result keeps the original message bytes, so a signer that signs it with `partialSign` signs exactly what the others signed, and `serialize()` reproduces the input.
+`await TransactionV2.from(bytes)` parses a wire transaction. Unlike the legacy `Transaction.from`, it is async. The result keeps the original message bytes, so a signer that signs it with `partialSign` signs exactly what the others signed, and `serialize()` reproduces the input, with `{requireAllSignatures: false}` when a signature is missing.
 
 A change to the message bytes discards every signature. Setting the fee payer, blockhash, instructions or config recompiles the message from those fields; the signatures survive only if the recompiled bytes are identical, which is not guaranteed for a parsed transaction, as recompiling can reorder its accounts.
 
 `transaction.message` decodes the message for inspection as a `MessageV1`; its own `serialize()` returns the v1 encoding (version byte 0x81), which is not what signers sign. `message` and `signatures` throw until the fee payer and blockhash are set.
+
+To hand a partially signed transaction to a co-signer, serialize it with `{requireAllSignatures: false}`. Each missing signature is written as an Ed25519 typed signature of 64 zero bytes, whatever scheme its signer uses, as Kit's `getTransactionEncoder()` writes it, and `TransactionV2.from` reads that back as a `null` signature:
+
+```ts
+await transaction.partialSign(payer);
+const partiallySigned = transaction.serialize({requireAllSignatures: false});
+
+// The co-signer:
+const received = await TransactionV2.from(partiallySigned);
+await received.partialSign(owner);
+const wireTransaction = received.serialize();
+```
+
+The size limit applies to the bytes written. A missing ML-DSA-44 signature takes 65 bytes in place of the 3,734 it takes once signed, so a partially signed transaction can fit a limit that the fully signed one exceeds.
+
+### Kit signers
+
+`createTypedSigner` from `@solana/kit` makes an `MlDsa44Keypair` a Kit signer for v2 messages built with `createTransactionMessage({version: 2})`. Kit derives the same address and canonical bump as `signerAddress` and `bump`, and the context it passes to `sign` is that address, which `signBytes` already uses:
+
+```ts
+import {createTypedSigner, ML_DSA_44_SIGNATURE_SCHEME} from '@solana/kit';
+
+const signer = await createTypedSigner({
+  publicKey: payer.mlDsaPublicKey,
+  scheme: ML_DSA_44_SIGNATURE_SCHEME,
+  sign: message => payer.signBytes(Uint8Array.from(message)),
+});
+// signer.address === payer.signerAddress.toBase58()
+```
+
+It signs alongside Ed25519 `KeyPairSigner`s with `signTransactionMessageWithSigners`. `TransactionV2.from` parses the bytes Kit's `getTransactionEncoder()` writes for the result, and its `id` is what Kit's `getSignatureFromTransaction` returns once the fee payer has signed. Kit has no ML-DSA-44 cryptography of its own and does not verify signatures; check a Kit-signed transaction with `verifySignatures()`. Kit's message compiler orders accounts differently from `TransactionV2`, so the two can compile different message bytes from the same instructions.
 
 ## Wire format
 
@@ -124,6 +155,10 @@ Each signer signs the message bytes. One typed signature per required signer fol
 Ed25519:    0x00 | signature (64)                                    = 65 B
 ML-DSA-44:  0x01 | bump (1) | public key (1,312) | signature (2,420) = 3,734 B
 ```
+
+A missing signature is written as `0x00` followed by 64 zero bytes, whatever scheme its signer uses.
+
+A message has at most 64 addresses, 64 instructions and 255 accounts per instruction, and no address appears twice. `TransactionV2` throws when it compiles or parses a message that breaks these rules or the signer count.
 
 An ML-DSA-44 signer's address is the off-curve System Program address derived from the seeds `"typed-signer"`, `[0x01]`, `sha256(public_key)` and `[bump]`; `MlDsa44Keypair` uses the canonical bump. `fromSeed` derives the key as `ML-DSA.KeyGen_internal(sha256("solana-ml-dsa-44-key-derive-v1" || seed))`, and, as SIMD-0759 requires, signatures use the pure ML-DSA variant with the signer's 32-byte address as the context string, so a signature made for one bump's address is never valid for another. Key generation, signing and verification use `ML_DSA_44` from [`@solana/web3.js-signature-schemes`](../web3.js-signature-schemes/README.md).
 
@@ -163,8 +198,6 @@ One ML-DSA-44 signer within 4,096 bytes leaves 362 bytes for the message and any
 
 ## Out of scope
 
-- Kit signers (`TransactionSigner`) and `@solana/wallet-adapter`.
-- External or hardware ML-DSA-44 signers: no public helper derives a signer address from a bare ML-DSA public key.
-- A wire format for partially signed transactions: `serialize()` throws until every required signer has signed.
-- Full validation of parsed transactions. `TransactionV2.from` is a parser, not a validator: it checks the typed signatures and signer count but not every v1 sanitization rule the validator applies, such as duplicate addresses, a program id at index 0 or an invalid heap size, so such input fails on the cluster rather than locally.
+- Kit signers (`TransactionSigner`) as arguments to `TransactionV2.sign`, and `@solana/wallet-adapter`.
+- Full validation of parsed transactions. `TransactionV2.from` is a parser, not a validator: it checks the typed signatures, the message limits and that no address repeats, but not every v1 sanitization rule the validator applies, such as a program id at index 0 or an invalid heap size, so such input fails on the cluster rather than locally.
 - Durable nonce helpers and address lookup tables (v1 messages have no lookup tables).
