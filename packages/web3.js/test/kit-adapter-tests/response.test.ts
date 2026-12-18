@@ -1,7 +1,9 @@
 import {describe, expect, it} from 'vitest';
 
+import {PublicKey} from '../../src';
 import {
   mapBlockBase,
+  mapParsedTransaction,
   mapRpcParsedInnerInstructions,
   mapSimulatedTransactionResponseValue,
   mapTypedParsedTransactionResponse,
@@ -106,6 +108,55 @@ describe('Kit response adapters', () => {
         >[0],
       ),
     ).to.throw('Unsupported transaction version: 2');
+  });
+
+  it('should map addressTableLookups on parsed transaction messages', () => {
+    const message = {
+      accountKeys: [
+        {
+          pubkey: ADDRESS,
+          signer: true,
+          source: 'transaction',
+          writable: true,
+        },
+      ],
+      instructions: [],
+      recentBlockhash: ADDRESS,
+    };
+    const lookup = {
+      accountKey: ADDRESS,
+      readonlyIndexes: [1],
+      writableIndexes: [0],
+    };
+    const withLookups = {
+      message: {...message, addressTableLookups: [lookup]},
+      signatures: [ADDRESS],
+    } as unknown as Parameters<typeof mapParsedTransaction>[0];
+    const withNullLookups = {
+      message: {...message, addressTableLookups: null},
+      signatures: [ADDRESS],
+    } as unknown as Parameters<typeof mapParsedTransaction>[0];
+    const legacy = {
+      message,
+      signatures: [ADDRESS],
+    } as unknown as Parameters<typeof mapParsedTransaction>[0];
+
+    const withLookupsResult = mapParsedTransaction(withLookups);
+    const withNullLookupsResult = mapParsedTransaction(withNullLookups);
+    const legacyResult = mapParsedTransaction(legacy);
+
+    expect(withLookupsResult.message.addressTableLookups).to.deep.equal([
+      {
+        accountKey: new PublicKey(ADDRESS),
+        readonlyIndexes: [1],
+        writableIndexes: [0],
+      },
+    ]);
+    expect(withNullLookupsResult.message).to.have.property(
+      'addressTableLookups',
+      null,
+    );
+    expect(legacyResult.message).to.not.have.property('addressTableLookups');
   });
 
   it('should preserve stack heights in parsed transaction paths', () => {
