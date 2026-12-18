@@ -15,6 +15,9 @@ catalogs:
     '@solana-program/loader-v3':
       specifier: ^0.8.0
       version: 0.8.0
+    '@solana-program/memo':
+      specifier: ^0.16.0
+      version: 0.16.0
     '@solana-program/stake':
       specifier: 0.9.0
       version: 0.9.0
@@ -137,6 +140,22 @@ importers:
       '@solana/surfpool':
         specifier: 'catalog:'
         version: 1.10.0(@solana/kit@8.7.0-experimental-20261218140548(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.12
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+
+  examples/pq:
+    dependencies:
+      '@solana-program/memo':
+        specifier: 'catalog:'
+        version: 0.16.0(@solana/kit@8.7.0-experimental-20261218140548(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))
+      '@solana/web3.js':
+        specifier: workspace:*
+        version: link:../../packages/web3.js
+    devDependencies:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -1456,6 +1475,11 @@ packages:
 
   '@solana-program/loader-v3@0.8.0':
     resolution: {integrity: sha512-WMtdoW24mAnBIOynbSwGCEFzIMe14sBOBnVxMALT9gjSLLTPHGkXd8ZcWqFSwx1IMTyGn7hUsZAM02atqvU9WQ==}
+    peerDependencies:
+      '@solana/kit': ^8.5.0
+
+  '@solana-program/memo@0.16.0':
+    resolution: {integrity: sha512-6lFy3qfJ/kWfvnc3rI5goHDLdQdWp1BSdK3Dyi00RnEqvkGGtxr2fHYqU70wwdU6EhMjViFwh5YNqHIFmKD/3w==}
     peerDependencies:
       '@solana/kit': ^8.5.0
 
@@ -3456,6 +3480,10 @@ snapshots:
       '@solana/kit': 8.7.0-experimental-20261218140548(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10)
 
   '@solana-program/loader-v3@0.8.0(@solana/kit@8.7.0-experimental-20261218140548(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))':
+    dependencies:
+      '@solana/kit': 8.7.0-experimental-20261218140548(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10)
+
+  '@solana-program/memo@0.16.0(@solana/kit@8.7.0-experimental-20261218140548(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))':
     dependencies:
       '@solana/kit': 8.7.0-experimental-20261218140548(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10)
 

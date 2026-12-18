@@ -18,6 +18,8 @@ import {Connection, MlDsa44Keypair, TransactionV2} from '@solana/web3.js';
 
 Without the variable, `@solana/web3.js` builds without any of this package.
 
+[`examples/pq`](../../examples/pq/README.md) is a script that sends a v2 transaction with that build.
+
 ## Usage
 
 An ML-DSA-44 signer pays fees and signs from a 32-byte account address derived from its 1,312-byte ML-DSA public key. Fund and reference `signerAddress`.
