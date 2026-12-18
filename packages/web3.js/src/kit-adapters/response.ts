@@ -975,14 +975,19 @@ export function mapTypedEncodedBlockTransaction(
 export function mapParsedTransaction(
   transaction: TypedParsedTransactionSource['transaction'],
 ): ParsedTransaction {
+  const message: typeof transaction.message &
+    Readonly<{
+      addressTableLookups?: readonly RawParsedAddressTableLookup[] | null;
+    }> = transaction.message;
+  const {
+    addressTableLookups: rawAddressTableLookups,
+    transactionConfig: rawTransactionConfig,
+    ...rawMessage
+  } = message;
   const addressTableLookups =
-    'addressTableLookups' in transaction.message &&
-    Array.isArray(transaction.message.addressTableLookups)
-      ? transaction.message.addressTableLookups.map(mapParsedAddressTableLookup)
-      : null;
-
-  const {transactionConfig: rawTransactionConfig, ...rawMessage} =
-    transaction.message;
+    rawAddressTableLookups === null
+      ? null
+      : rawAddressTableLookups?.map(mapParsedAddressTableLookup);
   const transactionConfig =
     rawTransactionConfig != null
       ? mapTransactionConfigResponse(rawTransactionConfig)
@@ -994,7 +999,7 @@ export function mapParsedTransaction(
     message: {
       ...rawMessage,
       accountKeys: transaction.message.accountKeys.map(mapParsedMessageAccount),
-      ...(addressTableLookups != null ? {addressTableLookups} : null),
+      ...(addressTableLookups !== undefined ? {addressTableLookups} : null),
       ...(transactionConfig != null ? {transactionConfig} : null),
       instructions: transaction.message.instructions.map(
         mapRpcParsedInstruction,
