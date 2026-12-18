@@ -93,7 +93,7 @@ describe('MlDsa44Keypair', () => {
     }
   });
 
-  it('signs with the pure variant and an empty context', async () => {
+  it('signs with the pure variant and the signer address as context', async () => {
     const keypair = await MlDsa44Keypair.fromSeed(seed);
     const message = encoder.encode('hello');
 
@@ -101,8 +101,16 @@ describe('MlDsa44Keypair', () => {
 
     expect(signature).toHaveLength(2420);
     expect(
-      await ML_DSA_44.verify(signature, message, keypair.mlDsaPublicKey),
+      await ML_DSA_44.verify(
+        signature,
+        message,
+        keypair.mlDsaPublicKey,
+        keypair.signerAddress.toBytes(),
+      ),
     ).toBe(true);
+    expect(
+      await ML_DSA_44.verify(signature, message, keypair.mlDsaPublicKey),
+    ).toBe(false);
   });
 
   it('restores a generated keypair from its seed', async () => {

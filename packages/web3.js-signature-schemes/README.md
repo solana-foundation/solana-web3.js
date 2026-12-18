@@ -50,7 +50,7 @@ Lengths are in bytes.
 
 - `ED25519` wraps `Keypair` and `PublicKey` from `@solana/web3.js` and uses the same 64-byte secret key as `Keypair.secretKey`.
 - `FALCON_512` is Falcon as submitted to NIST round 3, with the padded signature encoding, which is always 666 bytes. It is not FN-DSA (FIPS 206), which is not final and is expected to be incompatible.
-- `ML_DSA_44` and both SLH-DSA schemes use the pure (non-prehash) variant with an empty context string.
+- `ML_DSA_44` and both SLH-DSA schemes use the pure (non-prehash) variant. They sign under an empty context string unless the caller passes one of up to 255 bytes. `ED25519` and `FALCON_512` have no context string.
 - The post-quantum schemes mix fresh randomness into every signature, so two signatures of one message differ.
 - A Falcon-512 public key and signature together are 1,563 bytes and an ML-DSA-44 pair is 3,732 bytes. Both fit in the instruction data of a 4,096-byte v1 transaction but not a legacy or v0 one. An SLH-DSA signature fits in neither.
 - On a server-class CPU under Node.js, Falcon-512 and ML-DSA-44 sign in a few milliseconds, SLH-DSA-SHA2-128f in about 50 ms, and SLH-DSA-SHA2-128s in about a second. Falcon-512 and SLH-DSA-SHA2-128s take about 100 ms to generate a key pair.
@@ -64,12 +64,18 @@ interface SignatureScheme {
   readonly publicKeyLength: number;
   readonly secretKeyLength: number;
   readonly signatureLength: number;
+  readonly maxContextLength: number;
   generateKeyPair(seed?: Uint8Array): Promise<SignatureSchemeKeyPair>;
-  sign(message: Uint8Array, secretKey: Uint8Array): Promise<Uint8Array>;
+  sign(
+    message: Uint8Array,
+    secretKey: Uint8Array,
+    context?: Uint8Array,
+  ): Promise<Uint8Array>;
   verify(
     signature: Uint8Array,
     message: Uint8Array,
     publicKey: Uint8Array,
+    context?: Uint8Array,
   ): Promise<boolean>;
 }
 ```
@@ -78,15 +84,16 @@ interface SignatureScheme {
 - `generateKeyPair(seed)` is deterministic. Without a seed it draws one from `crypto.getRandomValues`.
 - `sign` throws on a secret key of the wrong length. A key of the right length that is malformed or inconsistent either throws or yields a signature that does not verify, depending on the scheme.
 - `verify` resolves `false` for anything that is not a valid signature, including inputs of the wrong length.
+- `context` is the context string of FIPS 204 and FIPS 205 and defaults to empty. A signature verifies only under the context it was signed with. `maxContextLength` is 255 for `ML_DSA_44` and the SLH-DSA schemes and 0 for `ED25519` and `FALCON_512`; `sign` throws on a longer context and `verify` resolves `false`.
 
 ## Adding a scheme
 
-1. Export a constant from `src/post-quantum.ts` built with `fromNoble(name, signer, lengths)`. For an algorithm that comes from elsewhere, build it with `createSignatureScheme({...})` from `src/scheme.ts` in a new file and re-export that file from `src/index.ts`.
+1. Export a constant from `src/post-quantum.ts` built with `fromNoble(name, signer, lengths)`, where `lengths` includes `maxContextLength` (0 if the signer takes no context string). For an algorithm that comes from elsewhere, build it with `createSignatureScheme({...})` from `src/scheme.ts` in a new file and re-export that file from `src/index.ts`.
 2. Call `describeSignatureSchemeConformance(scheme)` for it in `src/__tests__/schemes-test.ts`.
 3. Add a row to the table above.
 
 ## Out of scope
 
 - **One-time and stateful schemes** (Winternitz, XMSS). Their secret key changes with every signature and reuse is catastrophic, so they need a signer that owns persistent state rather than `sign(message, secretKey)`.
-- **Context strings and prehash variants.** The schemes fix the context to empty until the protocol says what it should be.
+- **Prehash variants.** HashML-DSA and HashSLH-DSA sign a digest of the message rather than the message itself. Only the pure variants are exposed.
 - **Transactions, addresses and Kit signers.** These depend on a protocol's wire format, such as SIMD-0759 in `@solana/web3.js-transaction-v2`.

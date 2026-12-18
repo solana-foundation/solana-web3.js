@@ -1,3 +1,4 @@
+import {blake3} from '@noble/hashes/blake3';
 import {
   type Blockhash,
   Keypair,
@@ -12,10 +13,12 @@ import {ML_DSA_44} from '@solana/web3.js-signature-schemes';
 import {beforeAll, describe, expect, it} from 'vitest';
 
 import {
+  DEFAULT_TRANSACTION_V2_SIZE_LIMIT,
   type Ed25519Signer,
-  MAX_TRANSACTION_V2_SIZE,
   MlDsa44Keypair,
+  TRANSACTION_V2_SIZE_LIMITS,
   TransactionV2,
+  type TransactionV2SizeLimit,
 } from '../index.js';
 
 const RECENT_BLOCKHASH = new PublicKey(
@@ -28,6 +31,9 @@ const RECIPIENT = new PublicKey(new Uint8Array(32).fill(9));
 const MEMO_PROGRAM_ID = new PublicKey(
   'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
 );
+/** Message bytes of the Rust reference v2 message vector, also sRFC 19's v2 test vector */
+const REFERENCE_V2_MESSAGE_HEX =
+  '82010001040000000404040404040404040404040404040404040404040404040404040404040404010301010101010101010101010101010101010101010101010101010101010101010202020202020202020202020202020202020202020202020202020202020202030303030303030303030303030303030303030303030303030303030303030310270000020203000001010203';
 const ED25519_ENTRY_LENGTH = 65;
 const ML_DSA_44_ENTRY_LENGTH = 3734;
 
@@ -62,6 +68,71 @@ function memo(signer: PublicKey, data = new Uint8Array(0)) {
 
 function concat(...parts: Uint8Array[]): Uint8Array {
   return Uint8Array.from(parts.flatMap(part => [...part]));
+}
+
+/** The ML-DSA-44 secret key of `keypair`, re-derived from its seed. */
+async function mlDsaSecretKey(keypair: MlDsa44Keypair): Promise<Uint8Array> {
+  const xi = await crypto.subtle.digest(
+    'SHA-256',
+    Uint8Array.from([
+      ...new TextEncoder().encode('solana-ml-dsa-44-key-derive-v1'),
+      ...keypair.seed,
+    ]),
+  );
+  const {secretKey} = await ML_DSA_44.generateKeyPair(new Uint8Array(xi));
+  return secretKey;
+}
+
+/**
+ * The highest bump below `keypair.bump` that derives an off-curve signer
+ * address from its ML-DSA-44 public key, with that address.
+ */
+async function findNonCanonicalSignerAddress(
+  keypair: MlDsa44Keypair,
+): Promise<[PublicKey, number]> {
+  const seeds = [
+    new TextEncoder().encode('typed-signer'),
+    Uint8Array.of(0x01),
+    new Uint8Array(
+      await crypto.subtle.digest(
+        'SHA-256',
+        Uint8Array.from(keypair.mlDsaPublicKey),
+      ),
+    ),
+  ];
+  for (let bump = keypair.bump - 1; bump >= 0; bump--) {
+    try {
+      const address = await PublicKey.createProgramAddress(
+        [...seeds, Uint8Array.of(bump)],
+        SystemProgram.programId,
+      );
+      return [address, bump];
+    } catch {
+      // On-curve addresses are not typed signer addresses.
+    }
+  }
+  throw new Error('No non-canonical bump derives an off-curve address');
+}
+
+/** The unsigned transaction whose message is {@link REFERENCE_V2_MESSAGE_HEX}. */
+function referenceV2Transaction(): TransactionV2 {
+  const address = (byte: number) =>
+    new PublicKey(new Uint8Array(32).fill(byte));
+  return new TransactionV2({
+    feePayer: address(1),
+    recentBlockhash: address(4).toString() as Blockhash,
+  })
+    .add(
+      new TransactionInstruction({
+        data: Uint8Array.of(1, 2, 3),
+        keys: [
+          {isSigner: true, isWritable: true, pubkey: address(1)},
+          {isSigner: false, isWritable: true, pubkey: address(2)},
+        ],
+        programId: address(3),
+      }),
+    )
+    .setConfig({computeUnitLimit: 10_000});
 }
 
 async function buildSigned(
@@ -123,28 +194,12 @@ describe('TransactionV2', () => {
     });
 
     it('matches the Rust reference v2 message vector', () => {
-      const address = (byte: number) =>
-        new PublicKey(new Uint8Array(32).fill(byte));
-      const transaction = new TransactionV2({
-        feePayer: address(1),
-        recentBlockhash: address(4).toString() as Blockhash,
-      })
-        .add(
-          new TransactionInstruction({
-            data: Uint8Array.of(1, 2, 3),
-            keys: [
-              {isSigner: true, isWritable: true, pubkey: address(1)},
-              {isSigner: false, isWritable: true, pubkey: address(2)},
-            ],
-            programId: address(3),
-          }),
-        )
-        .setConfig({computeUnitLimit: 10_000});
+      const transaction = referenceV2Transaction();
 
       const message = transaction.serializeMessage();
 
       expect(Buffer.from(message).toString('hex')).toBe(
-        '82010001040000000404040404040404040404040404040404040404040404040404040404040404010301010101010101010101010101010101010101010101010101010101010101010202020202020202020202020202020202020202020202020202020202020202030303030303030303030303030303030303030303030303030303030303030310270000020203000001010203',
+        REFERENCE_V2_MESSAGE_HEX,
       );
     });
 
@@ -199,6 +254,7 @@ describe('TransactionV2', () => {
           entry.subarray(1314),
           message,
           mlDsaPayer.mlDsaPublicKey,
+          mlDsaPayer.signerAddress.toBytes(),
         ),
       ).toBe(true);
       expect(
@@ -274,6 +330,87 @@ describe('TransactionV2', () => {
     });
   });
 
+  describe('id', () => {
+    it('matches the sRFC 19 v2 test vector', () => {
+      const transaction = referenceV2Transaction();
+
+      const id = transaction.id;
+
+      expect(Buffer.from(transaction.serializeMessage()).toString('hex')).toBe(
+        REFERENCE_V2_MESSAGE_HEX,
+      );
+      expect(id).toBe(
+        'd5fbdabcd1c7d623af43ddc21cf404e3e3ea62459c2520de5448ae318e5dac9f',
+      );
+    });
+
+    it('is the BLAKE3 hash of the prefix and the message bytes in lowercase hex', async () => {
+      const transaction = await buildSigned(
+        mlDsaPayer.signerAddress,
+        [mlDsaPayer, ed25519Cosigner],
+        transfer(mlDsaPayer.signerAddress),
+        memo(ed25519Cosigner.publicKey),
+      );
+      const expected = blake3(
+        concat(
+          new TextEncoder().encode('solana-tx-message-v1'),
+          transaction.serializeMessage(),
+        ),
+      );
+
+      const id = transaction.id;
+
+      expect(id).toMatch(/^[0-9a-f]{64}$/);
+      expect(id).toBe(Buffer.from(expected).toString('hex'));
+    });
+
+    it('is the same before and after signing and after parsing', async () => {
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(mlDsaPayer.signerAddress));
+      const unsigned = transaction.id;
+
+      await transaction.sign(mlDsaPayer);
+      const signed = transaction.id;
+      await transaction.sign(mlDsaPayer);
+      const resigned = transaction.id;
+      const parsed = (await TransactionV2.from(transaction.serialize())).id;
+
+      expect(signed).toBe(unsigned);
+      expect(resigned).toBe(unsigned);
+      expect(parsed).toBe(unsigned);
+    });
+
+    it('changes when the message changes', () => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(ed25519Payer.publicKey));
+      const before = transaction.id;
+
+      transaction.recentBlockhash = OTHER_BLOCKHASH;
+
+      expect(transaction.id).not.toBe(before);
+    });
+
+    it('throws until the fee payer and recent blockhash are set', () => {
+      const withoutBlockhash = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+      });
+      const withoutFeePayer = new TransactionV2({
+        recentBlockhash: RECENT_BLOCKHASH,
+      });
+
+      expect(() => withoutBlockhash.id).toThrow(
+        'Transaction recentBlockhash required',
+      );
+      expect(() => withoutFeePayer.id).toThrow(
+        'Transaction fee payer required',
+      );
+    });
+  });
+
   describe('from', () => {
     it('re-serializes a decoded transaction byte for byte', async () => {
       const wire = (
@@ -330,27 +467,33 @@ describe('TransactionV2', () => {
     });
 
     it('accepts a non-canonical bump that derives an off-curve address', async () => {
-      const seeds = [
-        new TextEncoder().encode('typed-signer'),
-        Uint8Array.of(0x01),
-        new Uint8Array(
-          await crypto.subtle.digest(
-            'SHA-256',
-            Uint8Array.from(mlDsaPayer.mlDsaPublicKey),
-          ),
+      const [signerAddress, bump] =
+        await findNonCanonicalSignerAddress(mlDsaPayer);
+      const secretKey = await mlDsaSecretKey(mlDsaPayer);
+      const transaction = new TransactionV2({
+        feePayer: signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(signerAddress));
+      await transaction.addSignature(signerAddress, {
+        bump,
+        mlDsaPublicKey: mlDsaPayer.mlDsaPublicKey,
+        scheme: 'ml-dsa-44',
+        signature: await ML_DSA_44.sign(
+          transaction.serializeMessage(),
+          secretKey,
+          signerAddress.toBytes(),
         ),
-      ];
-      const candidates: Array<[PublicKey, number]> = [];
-      for (let bump = mlDsaPayer.bump - 1; bump >= 0; bump--) {
-        await PublicKey.createProgramAddress(
-          [...seeds, Uint8Array.of(bump)],
-          SystemProgram.programId,
-        ).then(
-          address => candidates.push([address, bump]),
-          () => {},
-        );
-      }
-      const [signerAddress, bump] = candidates[0]!;
+      });
+
+      const decoded = await TransactionV2.from(transaction.serialize());
+
+      expect(decoded.signatures[0]?.signature).toMatchObject({bump});
+      expect(await decoded.verifySignatures()).toBe(true);
+    });
+
+    it('does not verify a signature made for the address of another bump', async () => {
+      const [signerAddress, bump] =
+        await findNonCanonicalSignerAddress(mlDsaPayer);
       const transaction = new TransactionV2({
         feePayer: signerAddress,
         recentBlockhash: RECENT_BLOCKHASH,
@@ -362,10 +505,9 @@ describe('TransactionV2', () => {
         signature: await mlDsaPayer.signBytes(transaction.serializeMessage()),
       });
 
-      const decoded = await TransactionV2.from(transaction.serialize());
+      const valid = await transaction.verifySignatures();
 
-      expect(decoded.signatures[0]?.signature).toMatchObject({bump});
-      expect(await decoded.verifySignatures()).toBe(true);
+      expect(valid).toBe(false);
     });
 
     describe('with writable accounts in an order compilation would change', () => {
@@ -449,6 +591,20 @@ describe('TransactionV2', () => {
         expect(decoded.serializeMessage()).toEqual(messageBytes);
         expect(decoded.serialize()).toEqual(wire);
         expect(await decoded.verifySignatures()).toBe(true);
+      });
+
+      it('has the ID of the message bytes it was read with', async () => {
+        const decoded = await TransactionV2.from(wire);
+        const expected = blake3(
+          concat(
+            new TextEncoder().encode('solana-tx-message-v1'),
+            messageBytes,
+          ),
+        );
+
+        const id = decoded.id;
+
+        expect(id).toBe(Buffer.from(expected).toString('hex'));
       });
 
       it('discards signatures when setting a field recompiles different bytes', async () => {
@@ -731,7 +887,7 @@ describe('TransactionV2', () => {
     });
 
     it('wire bytes over the size limit', async () => {
-      const wire = new Uint8Array(MAX_TRANSACTION_V2_SIZE + 1);
+      const wire = new Uint8Array(DEFAULT_TRANSACTION_V2_SIZE_LIMIT + 1);
       wire[0] = 0x82;
 
       await expect(TransactionV2.from(wire)).rejects.toThrow(
@@ -855,6 +1011,25 @@ describe('TransactionV2', () => {
       expect(verified).toBe(false);
     });
 
+    it('is false for an ML-DSA-44 signature made with an empty context', async () => {
+      const secretKey = await mlDsaSecretKey(mlDsaPayer);
+      const transaction = new TransactionV2({
+        feePayer: mlDsaPayer.signerAddress,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(mlDsaPayer.signerAddress));
+      await transaction.addSignature(mlDsaPayer.signerAddress, {
+        bump: mlDsaPayer.bump,
+        mlDsaPublicKey: mlDsaPayer.mlDsaPublicKey,
+        scheme: 'ml-dsa-44',
+        signature: await ML_DSA_44.sign(
+          transaction.serializeMessage(),
+          secretKey,
+        ),
+      });
+
+      expect(await transaction.verifySignatures()).toBe(false);
+    });
+
     it('ignores a missing signature only when not all are required', async () => {
       const transaction = new TransactionV2({
         feePayer: mlDsaPayer.signerAddress,
@@ -934,33 +1109,151 @@ describe('TransactionV2', () => {
   });
 
   describe('size limit', () => {
-    async function twoMlDsaSigners(memoLength: number) {
-      return await buildSigned(
-        mlDsaPayer.signerAddress,
-        [mlDsaPayer, mlDsaCosigner],
-        transfer(mlDsaPayer.signerAddress),
-        memo(mlDsaCosigner.signerAddress, new Uint8Array(memoLength)),
+    let mlDsaThirdSigner: MlDsa44Keypair;
+
+    beforeAll(async () => {
+      mlDsaThirdSigner = await MlDsa44Keypair.fromSeed(
+        new Uint8Array(32).fill(5),
       );
-    }
-
-    it('fits two ML-DSA-44 signers with a 724-byte message', async () => {
-      const unpadded = (await twoMlDsaSigners(0)).serializeMessage().length;
-      const transaction = await twoMlDsaSigners(724 - unpadded);
-
-      const wire = transaction.serialize();
-
-      expect(transaction.serializeMessage()).toHaveLength(724);
-      expect(wire).toHaveLength(MAX_TRANSACTION_V2_SIZE);
-      expect((await TransactionV2.from(wire)).serialize()).toEqual(wire);
     });
 
-    it('rejects two ML-DSA-44 signers with a 725-byte message', async () => {
-      const unpadded = (await twoMlDsaSigners(0)).serializeMessage().length;
-      const transaction = await twoMlDsaSigners(725 - unpadded);
+    /**
+     * A transaction that the first of `signerCount` ML-DSA-44 signers pays
+     * for, signed by all of them, whose message a memo pads to
+     * `messageLength` bytes.
+     */
+    async function mlDsaSigned(
+      signerCount: number,
+      messageLength: number,
+      sizeLimit?: TransactionV2SizeLimit,
+    ) {
+      const signers = [mlDsaPayer, mlDsaCosigner, mlDsaThirdSigner].slice(
+        0,
+        signerCount,
+      );
+      const build = (memoLength: number) =>
+        new TransactionV2({
+          feePayer: mlDsaPayer.signerAddress,
+          recentBlockhash: RECENT_BLOCKHASH,
+          sizeLimit,
+        })
+          .add(
+            transfer(mlDsaPayer.signerAddress),
+            ...signers.map((signer, index) =>
+              memo(
+                signer.signerAddress,
+                new Uint8Array(index === 0 ? memoLength : 0),
+              ),
+            ),
+          )
+          .setConfig({computeUnitLimit: 300_000});
+      const unpadded = build(0).serializeMessage().length;
+      const transaction = build(messageLength - unpadded);
+      await transaction.sign(...signers);
+      return transaction;
+    }
+
+    it('defaults to 8,192 bytes', () => {
+      const transaction = new TransactionV2();
+
+      expect(transaction.sizeLimit).toBe(8192);
+      expect(DEFAULT_TRANSACTION_V2_SIZE_LIMIT).toBe(8192);
+    });
+
+    it('lists the allowed limits in a frozen array', () => {
+      expect(TRANSACTION_V2_SIZE_LIMITS).toEqual([4096, 8192, 12288]);
+      expect(Object.isFrozen(TRANSACTION_V2_SIZE_LIMITS)).toBe(true);
+    });
+
+    it.each([
+      [1, 362, 4096],
+      [2, 724, 8192],
+      [3, 1086, 12288],
+    ] as const)(
+      'fits %i ML-DSA-44 signer(s) with a %i-byte message in %i bytes',
+      async (signerCount, messageLength, sizeLimit) => {
+        const transaction = await mlDsaSigned(
+          signerCount,
+          messageLength,
+          sizeLimit,
+        );
+
+        const wire = transaction.serialize();
+
+        expect(transaction.serializeMessage()).toHaveLength(messageLength);
+        expect(wire).toHaveLength(sizeLimit);
+        expect(
+          (await TransactionV2.from(wire, {sizeLimit})).serialize(),
+        ).toEqual(wire);
+      },
+    );
+
+    it.each([
+      [1, 363, 4096],
+      [2, 725, 8192],
+      [3, 1087, 12288],
+    ] as const)(
+      'rejects %i ML-DSA-44 signer(s) with a %i-byte message in %i bytes',
+      async (signerCount, messageLength, sizeLimit) => {
+        const transaction = await mlDsaSigned(
+          signerCount,
+          messageLength,
+          sizeLimit,
+        );
+
+        expect(() => transaction.serialize()).toThrow(
+          `Transaction too large: ${sizeLimit + 1} > ${sizeLimit} bytes`,
+        );
+      },
+    );
+
+    it('applies the default limit when serializing without one', async () => {
+      const transaction = await mlDsaSigned(2, 725);
 
       expect(() => transaction.serialize()).toThrow(
         'Transaction too large: 8193 > 8192 bytes',
       );
     });
+
+    it('parses with the limit it is given and keeps it', async () => {
+      const wire = (await mlDsaSigned(2, 725, 12288)).serialize();
+
+      const decoded = await TransactionV2.from(wire, {sizeLimit: 12288});
+
+      expect(decoded.sizeLimit).toBe(12288);
+      expect(decoded.serialize()).toEqual(wire);
+      await expect(TransactionV2.from(wire)).rejects.toThrow(
+        'Transaction too large: 8193 > 8192 bytes',
+      );
+    });
+
+    it('rejects wire bytes over the limit it parses with', async () => {
+      const wire = (await mlDsaSigned(1, 363, 8192)).serialize();
+
+      await expect(TransactionV2.from(wire, {sizeLimit: 4096})).rejects.toThrow(
+        'Transaction too large: 4097 > 4096 bytes',
+      );
+    });
+
+    it.each([1232, 5000, 16384])(
+      'rejects a size limit of %i',
+      async sizeLimit => {
+        const message =
+          'Transaction size limit must be one of 4096, 8192, 12288 but found ' +
+          sizeLimit;
+
+        expect(
+          () =>
+            new TransactionV2({
+              sizeLimit: sizeLimit as TransactionV2SizeLimit,
+            }),
+        ).toThrow(message);
+        await expect(
+          TransactionV2.from(new Uint8Array(0), {
+            sizeLimit: sizeLimit as TransactionV2SizeLimit,
+          }),
+        ).rejects.toThrow(message);
+      },
+    );
   });
 });

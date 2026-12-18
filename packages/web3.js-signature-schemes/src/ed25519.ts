@@ -16,6 +16,7 @@ export const ED25519 = /* @__PURE__ */ createSignatureScheme({
       secretKey: keypair.secretKey,
     };
   },
+  maxContextLength: 0,
   name: 'ed25519',
   publicKeyLength: 32,
   secretKeyLength: 64,

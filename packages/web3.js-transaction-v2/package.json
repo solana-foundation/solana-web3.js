@@ -46,6 +46,7 @@
     "test:typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json"
   },
   "dependencies": {
+    "@noble/hashes": "^1.4.0",
     "@solana/kit": "catalog:",
     "@solana/web3.js-signature-schemes": "workspace:*"
   },

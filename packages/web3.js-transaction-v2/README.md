@@ -6,7 +6,7 @@ Experimental v2 transactions with typed signers ([SIMD-0759](https://github.com/
 
 This package is private and not published on its own. SIMD-0759 has status Idea, so the wire format, address derivation and limits may change. It exists to test against clusters that run a SIMD-0759 implementation.
 
-A Rust reference implementation exists in [`blueshift-gg/solana-sdk`](https://github.com/blueshift-gg/solana-sdk) (branch `transaction-v2`) and [`blueshift-gg/agave`](https://github.com/blueshift-gg/agave) (branch `typed-signers-v2`). The tests include its seed-to-address and v2 message vectors. Nothing here has been run against a live cluster.
+The Rust reference implementation is the SDK in [`blueshift-gg/solana-sdk`](https://github.com/blueshift-gg/solana-sdk) (branch `transaction-v2`) and the validator in [`apfitzge/agave`](https://github.com/apfitzge/agave) (branch `pq_tx_sdk_integration`, proposed as [anza-xyz/agave-block-production#131](https://github.com/anza-xyz/agave-block-production/pull/131) behind the feature gate `enable_tx_v2`). The tests include its seed-to-address and v2 message vectors, and this package has been exercised against a test cluster running that validator.
 
 ## Experimental build of `@solana/web3.js`
 
@@ -50,7 +50,7 @@ const transactionId = await connection.sendRawTransaction(
 );
 ```
 
-`MlDsa44Keypair.generate()` creates a keypair from a random seed, which `keypair.seed` returns for `MlDsa44Keypair.fromSeed` to restore. `setConfig` follows v1 rules: leaving `computeUnitLimit` unset budgets zero compute units.
+`MlDsa44Keypair.generate()` creates a keypair from a random seed, which `keypair.seed` returns for `MlDsa44Keypair.fromSeed` to restore. `setConfig` follows v1 rules: leaving `computeUnitLimit` or `loadedAccountsDataSizeLimit` unset budgets zero compute units or zero bytes of loaded account data. The reference validator charges 5,000 lamports per signature, whatever its scheme.
 
 `serialize()` requires a signature from every required signer but does not verify them; call `verifySignatures()` first to check every signature against the message.
 
@@ -86,6 +86,8 @@ await transaction.addSignature(owner.publicKey, {
   signature: await owner.signBytes(transaction.serializeMessage()),
 });
 ```
+
+An ML-DSA-44 signature made elsewhere must use the pure ML-DSA variant with the signer's 32-byte address as its context string, as `MlDsa44Keypair.signBytes` does.
 
 `transaction.signatures` lists each required signer's `publicKey` in address order with its `signature`, or `null` where it is missing.
 
@@ -123,17 +125,17 @@ Ed25519:    0x00 | signature (64)                                    = 65 B
 ML-DSA-44:  0x01 | bump (1) | public key (1,312) | signature (2,420) = 3,734 B
 ```
 
-An ML-DSA-44 signer's address is the off-curve System Program address derived from the seeds `"typed-signer"`, `[0x01]`, `sha256(public_key)` and `[bump]`; `MlDsa44Keypair` uses the canonical bump. `fromSeed` derives the key as `ML-DSA.KeyGen_internal(sha256("solana-ml-dsa-44-key-derive-v1" || seed))`, and signatures use the pure ML-DSA variant with an empty context. Key generation, signing and verification use `ML_DSA_44` from [`@solana/web3.js-signature-schemes`](../web3.js-signature-schemes/README.md).
+An ML-DSA-44 signer's address is the off-curve System Program address derived from the seeds `"typed-signer"`, `[0x01]`, `sha256(public_key)` and `[bump]`; `MlDsa44Keypair` uses the canonical bump. `fromSeed` derives the key as `ML-DSA.KeyGen_internal(sha256("solana-ml-dsa-44-key-derive-v1" || seed))`, and, as SIMD-0759 requires, signatures use the pure ML-DSA variant with the signer's 32-byte address as the context string, so a signature made for one bump's address is never valid for another. Key generation, signing and verification use `ML_DSA_44` from [`@solana/web3.js-signature-schemes`](../web3.js-signature-schemes/README.md).
 
 ## Unsettled
 
 ### Transaction ID
 
-An ML-DSA-44 signature is 2,420 bytes and randomized, so the first signature no longer identifies a transaction. This package exposes no transaction ID.
+An ML-DSA-44 signature is 2,420 bytes and randomized, so the first signature no longer identifies a transaction, and SIMD-0759 defines no ID of its own. `transaction.id` returns the ID that [sRFC 19](https://github.com/solana-foundation/SRFCs/discussions/19) (draft) defines: `BLAKE3("solana-tx-message-v1" || message bytes)`, 32 bytes, as 64 lowercase hex characters. It depends only on the message, so it is known before anyone signs and stays the same when a signer signs again. Like `message`, it throws until the fee payer and blockhash are set. The sRFC is a draft, so the hash, the hex text format and how RPC methods accept the ID may change.
 
-In the reference implementation, the ID is `BLAKE3("solana-tx-message-v1" || message bytes)`, 32 bytes. For a v2 transaction, RPC `sendTransaction` returns it as 64 lowercase hex characters, and the ID followed by 32 bytes of 0xFF is the 64-byte key used wherever a signature is expected, such as transaction history. This is a prototype: SIMD-0759 leaves the ID to [discussion #763](https://github.com/solana-foundation/solana-improvement-documents/discussions/763), which is leaning toward a different design.
+For a v2 transaction, the reference RPC's `sendTransaction` returns this hex ID, and its `getSignatureStatuses` and `getTransaction` accept it in place of a signature; `getTransaction` also needs `maxSupportedTransactionVersion`, such as 255.
 
-`connection.sendRawTransaction` returns that hex string unchanged, but web3.js rejects it everywhere it expects a base58 signature: `connection.confirmTransaction` and `connection.getSignatureStatuses` throw before calling the RPC, and `sendAndConfirmRawTransaction` sends the transaction and then throws while confirming it. Until that changes, confirmation needs a raw JSON-RPC call. The reference RPC accepts the hex ID in `getSignatureStatuses`; this snippet is derived from its source and untested against a cluster:
+`connection.sendRawTransaction` returns that hex string unchanged, but web3.js rejects it everywhere it expects a base58 signature: `connection.confirmTransaction` and `connection.getSignatureStatuses` throw before calling the RPC, and `sendAndConfirmRawTransaction` sends the transaction and then throws while confirming it. Until that changes, confirmation needs a raw JSON-RPC call:
 
 ```ts
 const response = await fetch('<v2 cluster RPC URL>', {
@@ -141,7 +143,7 @@ const response = await fetch('<v2 cluster RPC URL>', {
     id: 1,
     jsonrpc: '2.0',
     method: 'getSignatureStatuses',
-    params: [[transactionId]],
+    params: [[transaction.id], {searchTransactionHistory: true}],
   }),
   headers: {'content-type': 'application/json'},
   method: 'POST',
@@ -154,9 +156,13 @@ const status = result.value[0]; // null until the cluster has seen it
 
 Validators accept any bump that derives an off-curve signer address, and so does `TransactionV2.from`. Wallets should use the canonical bump so funds are not split across addresses, but the derivation itself may change.
 
-### Size cap
+### Size limit
 
-`MAX_TRANSACTION_V2_SIZE` is 8,192 bytes, the limit SIMD-0742 proposes; two ML-DSA-44 signers leave 724 bytes for the message and any Ed25519 signatures. web3.js's `sendRawTransaction` only base64-encodes the bytes and applies no size or version check. The reference RPC admits up to 8,192 bytes for a v2 transaction, while stock Agave RPC caps v1 and later transactions at 4,096 bytes.
+A `TransactionV2` has a `sizeLimit` of 4,096, 8,192 or 12,288 bytes, set with `new TransactionV2({sizeLimit})` or `TransactionV2.from(bytes, {sizeLimit})`; any other value throws. `serialize()` and `from` throw for a transaction larger than its limit. The default, `DEFAULT_TRANSACTION_V2_SIZE_LIMIT`, is 8,192, the limit SIMD-0742 proposes.
+
+The reference validator caps v1 and v2 transactions at 4,096 bytes, or at 8,192 bytes once SIMD-0742's `increase_tx_v1_size_limit` feature (`8KTXNkRZFexjDHadwxurDbhuchNWptwkzPxVTgVDCMy9`) is active. Its RPC rejects a larger transaction with `decoded data too large: N bytes (max: M bytes)`, even with `skipPreflight`, and admits more than 1,232 bytes only in base64-encoded input. web3.js's `sendRawTransaction` sends base64 and applies no size or version check of its own, so set `sizeLimit` to the cluster's limit to catch an oversized transaction before sending it.
+
+One ML-DSA-44 signer within 4,096 bytes leaves 362 bytes for the message and any Ed25519 signatures. Two ML-DSA-44 signers need at least the 8,192-byte limit, which leaves them 724 bytes.
 
 ## Out of scope
 

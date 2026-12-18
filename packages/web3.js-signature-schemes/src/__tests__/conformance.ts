@@ -3,6 +3,7 @@ import {beforeAll, describe, expect, it} from 'vitest';
 import type {SignatureScheme, SignatureSchemeKeyPair} from '../index.js';
 
 const MESSAGE = new TextEncoder().encode('signature scheme conformance');
+const CONTEXT = new TextEncoder().encode('conformance context');
 
 function flipBit(bytes: Uint8Array, index: number): Uint8Array {
   const flipped = Uint8Array.from(bytes);
@@ -86,6 +87,96 @@ export function describeSignatureSchemeConformance(
       const valid = await scheme.verify(signature, MESSAGE, keyPair.publicKey);
 
       expect(valid).toBe(true);
+    });
+
+    it('verifies its own signature under an explicitly empty context', async () => {
+      const valid = await scheme.verify(
+        signature,
+        MESSAGE,
+        keyPair.publicKey,
+        new Uint8Array(0),
+      );
+
+      expect(valid).toBe(true);
+    });
+
+    it.runIf(scheme.maxContextLength > 0)(
+      'verifies a signature only under the context it was signed with',
+      async () => {
+        const withContext = await scheme.sign(
+          MESSAGE,
+          keyPair.secretKey,
+          CONTEXT,
+        );
+
+        const sameContext = await scheme.verify(
+          withContext,
+          MESSAGE,
+          keyPair.publicKey,
+          CONTEXT,
+        );
+        const emptyContext = await scheme.verify(
+          withContext,
+          MESSAGE,
+          keyPair.publicKey,
+        );
+        const otherContext = await scheme.verify(
+          withContext,
+          MESSAGE,
+          keyPair.publicKey,
+          flipBit(CONTEXT, 0),
+        );
+        const signedWithEmptyContext = await scheme.verify(
+          signature,
+          MESSAGE,
+          keyPair.publicKey,
+          CONTEXT,
+        );
+        expect(sameContext).toBe(true);
+        expect(emptyContext).toBe(false);
+        expect(otherContext).toBe(false);
+        expect(signedWithEmptyContext).toBe(false);
+      },
+      timeout,
+    );
+
+    it.runIf(scheme.maxContextLength > 0)(
+      'signs and verifies under a context of the maximum length',
+      async () => {
+        const context = new Uint8Array(scheme.maxContextLength).fill(7);
+
+        const withContext = await scheme.sign(
+          MESSAGE,
+          keyPair.secretKey,
+          context,
+        );
+
+        expect(
+          await scheme.verify(withContext, MESSAGE, keyPair.publicKey, context),
+        ).toBe(true);
+      },
+      timeout,
+    );
+
+    it('throws when signing under a context longer than the maximum', async () => {
+      const context = new Uint8Array(scheme.maxContextLength + 1);
+
+      await expect(
+        scheme.sign(MESSAGE, keyPair.secretKey, context),
+      ).rejects.toThrow();
+    });
+
+    it('resolves false for a context longer than the maximum', async () => {
+      const context = new Uint8Array(scheme.maxContextLength + 1);
+
+      const valid = await scheme.verify(
+        signature,
+        MESSAGE,
+        keyPair.publicKey,
+        context,
+      );
+
+      expect(valid).toBe(false);
     });
 
     it('verifies a message passed as a view into a larger buffer', async () => {
