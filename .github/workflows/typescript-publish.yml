@@ -38,8 +38,8 @@ env:
   # 'true' on an experimental/* branch. Such a run publishes a snapshot of the branch under
   # the 'experimental' dist-tag, with no version bump commit, git tag or GitHub release.
   IS_EXPERIMENTAL: ${{ startsWith(github.ref, 'refs/heads/experimental/') }}
-  # Snapshots publish as <this version>-experimental.<run number>, whatever version the
-  # package manifests carry.
+  # Snapshots publish as <this version>-experimental-<UTC YYYYMMDDHHmmss>, matching Kit's
+  # snapshot versions, whatever version the package manifests carry.
   EXPERIMENTAL_BASE_VERSION: 4.0.0
 
 jobs:
@@ -159,7 +159,7 @@ jobs:
           # tarball names and the packed manifests pick it up. Ranges between the published
           # packages are pinned to it too, because a range such as ^3.0.0 never matches a
           # prerelease of a later version.
-          VERSION="${EXPERIMENTAL_BASE_VERSION}-experimental.${GITHUB_RUN_NUMBER}"
+          VERSION="${EXPERIMENTAL_BASE_VERSION}-experimental-$(date -u +%Y%m%d%H%M%S)"
           node -e '
             const fs = require("fs");
             const [version, ...pkgs] = process.argv.slice(1);
