@@ -522,52 +522,91 @@ describe('Connection', function () {
       expect(block?.rewards?.[0].commissionBps).to.eq(550);
     });
 
-    describe('loadedAccountsDataSize', () => {
-      const signature =
-        '2V4fAa12MU5kgwwPmR8xmf2QQ6QkAUf68giQ89vZat4N8fCbN4ec4D8ZGxL8Liyp8xjJ1wvH6XhRar4gbmQjP5wM';
-      const transactionMeta = {
-        err: null,
-        fee: 5000,
-        innerInstructions: [],
-        loadedAccountsDataSize: 65536,
-        logMessages: [],
-        postBalances: [995000],
-        postTokenBalances: [],
-        preBalances: [1000000],
-        preTokenBalances: [],
-        rewards: [],
-        status: {Ok: null},
-      };
-      const transaction = {
-        message: {
-          accountKeys: [PublicKey.default.toBase58()],
-          header: {
-            numReadonlySignedAccounts: 0,
-            numReadonlyUnsignedAccounts: 0,
-            numRequiredSignatures: 1,
-          },
-          instructions: [],
-          recentBlockhash: SAMPLE_BLOCKHASH,
+    const signature =
+      '2V4fAa12MU5kgwwPmR8xmf2QQ6QkAUf68giQ89vZat4N8fCbN4ec4D8ZGxL8Liyp8xjJ1wvH6XhRar4gbmQjP5wM';
+    const baseTransactionMeta = {
+      err: null,
+      fee: 5000,
+      innerInstructions: [],
+      logMessages: [],
+      postBalances: [995000],
+      postTokenBalances: [],
+      preBalances: [1000000],
+      preTokenBalances: [],
+      rewards: [],
+      status: {Ok: null},
+    };
+    const transaction = {
+      message: {
+        accountKeys: [PublicKey.default.toBase58()],
+        header: {
+          numReadonlySignedAccounts: 0,
+          numReadonlyUnsignedAccounts: 0,
+          numRequiredSignatures: 1,
         },
-        signatures: [signature],
-      };
+        instructions: [],
+        recentBlockhash: SAMPLE_BLOCKHASH,
+      },
+      signatures: [signature],
+    };
 
-      function createConnection(result: unknown) {
-        return new Connection(url, {
-          fetch: (_url, options) => {
-            const body = JSON.parse(String(options?.body));
-            return Promise.resolve(
-              new Response(
-                JSON.stringify({id: body.id, jsonrpc: '2.0', result}),
-                {
-                  headers: {'content-type': 'application/json'},
-                  status: 200,
-                },
-              ),
-            );
-          },
-        });
-      }
+    function createConnection(result: unknown) {
+      return new Connection(url, {
+        fetch: (_url, options) => {
+          const body = JSON.parse(String(options?.body));
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({id: body.id, jsonrpc: '2.0', result}),
+              {
+                headers: {'content-type': 'application/json'},
+                status: 200,
+              },
+            ),
+          );
+        },
+      });
+    }
+
+    it('surfaces the SIMD-0291 commissionBps field on getTransaction meta rewards', async () => {
+      const connection = createConnection({
+        blockTime: 1_700_000_000,
+        meta: {
+          err: null,
+          fee: 5000,
+          postBalances: [995000],
+          preBalances: [1000000],
+          rewards: [
+            {
+              commission: 6,
+              commissionBps: 550,
+              lamports: 1000,
+              postBalance: 50000,
+              pubkey: 'Vote111111111111111111111111111111111111111',
+              rewardType: 'Voting',
+            },
+          ],
+          status: {Ok: null},
+        },
+        slot: 100,
+        transaction: ['AQID', 'base64'],
+      });
+
+      const response = await connection.getTransaction(signature, {
+        encoding: 'base64',
+        maxSupportedTransactionVersion: 0,
+      });
+
+      expect(response?.meta?.rewards?.[0]).to.have.property(
+        'commissionBps',
+        550,
+      );
+    });
+
+    describe('loadedAccountsDataSize', () => {
+      const transactionMeta = {
+        ...baseTransactionMeta,
+        loadedAccountsDataSize: 65536,
+      };
 
       it('surfaces loadedAccountsDataSize on getTransaction meta', async () => {
         const connection = createConnection({
@@ -607,6 +646,125 @@ describe('Connection', function () {
           65536,
         );
       });
+    });
+
+    describe('costUnits', () => {
+      const parsedTransaction = {
+        message: {
+          accountKeys: [
+            {
+              pubkey: PublicKey.default.toBase58(),
+              signer: true,
+              source: 'transaction',
+              writable: true,
+            },
+          ],
+          header: transaction.message.header,
+          instructions: [],
+          recentBlockhash: SAMPLE_BLOCKHASH,
+        },
+        signatures: [signature],
+      };
+
+      function createBlockResult(transactionResult: object) {
+        return {
+          blockHeight: 100,
+          blockTime: 1_700_000_000,
+          blockhash: SAMPLE_BLOCKHASH,
+          parentSlot: 99,
+          previousBlockhash: SAMPLE_BLOCKHASH,
+          rewards: [],
+          transactions: [transactionResult],
+        };
+      }
+
+      const paths = [
+        {
+          name: 'getTransaction',
+          createResult: (meta: object) => ({
+            blockTime: 1_700_000_000,
+            meta,
+            slot: 100,
+            transaction,
+            version: 'legacy',
+          }),
+          fetchMeta: async (connection: Connection) =>
+            (
+              await connection.getTransaction(signature, {
+                maxSupportedTransactionVersion: 0,
+              })
+            )?.meta,
+        },
+        {
+          name: 'jsonParsed getTransaction',
+          createResult: (meta: object) => ({
+            blockTime: 1_700_000_000,
+            meta,
+            slot: 100,
+            transaction: parsedTransaction,
+            version: 'legacy',
+          }),
+          fetchMeta: async (connection: Connection) =>
+            (
+              await connection.getTransaction(signature, {
+                encoding: 'jsonParsed',
+                maxSupportedTransactionVersion: 0,
+              })
+            )?.meta,
+        },
+        {
+          name: 'getBlock',
+          createResult: (meta: object) =>
+            createBlockResult({meta, transaction, version: 'legacy'}),
+          fetchMeta: async (connection: Connection) =>
+            (
+              await connection.getBlock(100, {
+                maxSupportedTransactionVersion: 0,
+                transactionDetails: 'full',
+              })
+            )?.transactions[0].meta,
+        },
+        {
+          name: 'jsonParsed getBlock',
+          createResult: (meta: object) =>
+            createBlockResult({
+              meta,
+              transaction: parsedTransaction,
+              version: 'legacy',
+            }),
+          fetchMeta: async (connection: Connection) =>
+            (
+              await connection.getBlock(100, {
+                encoding: 'jsonParsed',
+                maxSupportedTransactionVersion: 0,
+                transactionDetails: 'full',
+              })
+            )?.transactions[0].meta,
+        },
+      ];
+
+      for (const {name, createResult, fetchMeta} of paths) {
+        it(`surfaces costUnits as a bigint on ${name} meta`, async () => {
+          const connection = createConnection(
+            createResult({...baseTransactionMeta, costUnits: 1234}),
+          );
+
+          const meta = await fetchMeta(connection);
+
+          expect(meta?.costUnits).to.eq(1234n);
+        });
+
+        it(`omits costUnits from ${name} meta when the node does not send it`, async () => {
+          const connection = createConnection(
+            createResult(baseTransactionMeta),
+          );
+
+          const meta = await fetchMeta(connection);
+
+          expect(meta).to.not.be.null;
+          expect(meta).to.not.have.property('costUnits');
+        });
+      }
     });
 
     it('exposes framework-agnostic RPC configuration', async () => {
