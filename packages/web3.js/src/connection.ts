@@ -2674,9 +2674,10 @@ export type GetProgramAccountsFilter = MemcmpFilter | DataSizeFilter;
 export type GetProgramAccountsConfig = {
   /** Optional commitment level */
   commitment?: Commitment;
-  /** Optional encoding for account data (default base64)
-   * To use "jsonParsed" encoding, please refer to `getParsedProgramAccounts` in connection.ts
-   * */
+  /**
+   * Optional encoding for account data (default base64). To use
+   * `jsonParsed`, see {@link GetProgramAccountsWithEncodingConfig}.
+   */
   encoding?: 'base64';
   /** Optional data slice to limit the returned account data */
   dataSlice?: DataSlice;
@@ -2705,6 +2706,37 @@ export type GetParsedProgramAccountsConfig = {
   /** The minimum slot that the request can be evaluated at */
   minContextSlot?: number | bigint;
 };
+
+/** @inline */
+type JsonParsedProgramAccountsConfig = Omit<
+  GetProgramAccountsConfig,
+  'dataSlice' | 'encoding'
+> & {
+  /**
+   * Return account data parsed by the RPC as {@link ParsedAccountData}, or
+   * as bytes when the RPC has no parser for the account
+   */
+  encoding: 'jsonParsed';
+  /** Data slicing is not supported with `jsonParsed` */
+  dataSlice?: never;
+};
+
+/** Configuration for `getProgramAccounts` including parsed account data. */
+export type GetProgramAccountsWithEncodingConfig =
+  | GetProgramAccountsConfig
+  | JsonParsedProgramAccountsConfig;
+
+/** @inline */
+type ParsedProgramAccountsResponse = Array<{
+  account: AccountInfoWithSpace<ParsedAccountData | Uint8Array>;
+  pubkey: PublicKey;
+}>;
+
+/** @inline */
+type ProgramAccountsWithEncodingResponse = readonly Readonly<{
+  account: AccountInfoWithSpace<ParsedAccountData | Uint8Array>;
+  pubkey: PublicKey;
+}>[];
 
 /**
  * Configuration object for getMultipleAccounts
@@ -3925,9 +3957,28 @@ export class Connection
   }
 
   /**
-   * Fetch all the accounts owned by the specified program id
-   *
-   * @return {Promise<Array<{pubkey: PublicKey, account: AccountInfo<Uint8Array>}>>}
+   * Fetch all the accounts owned by the specified program id, with their
+   * data parsed by the RPC, return with context
+   */
+  async getProgramAccounts(
+    programId: PublicKey,
+    configOrCommitment: JsonParsedProgramAccountsConfig &
+      Readonly<{withContext: true}>,
+  ): Promise<RpcResponseAndContext<ParsedProgramAccountsResponse>>;
+
+  /**
+   * Fetch all the accounts owned by the specified program id, with their
+   * data parsed by the RPC
+   */
+  async getProgramAccounts(
+    programId: PublicKey,
+    configOrCommitment: JsonParsedProgramAccountsConfig &
+      Readonly<{withContext?: false}>,
+  ): Promise<ParsedProgramAccountsResponse>;
+
+  /**
+   * Fetch all the accounts owned by the specified program id, return with
+   * context
    */
   async getProgramAccounts(
     programId: PublicKey,
@@ -3935,37 +3986,98 @@ export class Connection
       Readonly<{withContext: true}>,
   ): Promise<RpcResponseAndContext<GetProgramAccountsResponse>>;
 
+  /**
+   * Fetch all the accounts owned by the specified program id
+   */
   async getProgramAccounts(
     programId: PublicKey,
     configOrCommitment?: GetProgramAccountsConfig | Commitment,
   ): Promise<GetProgramAccountsResponse>;
 
+  /** Fetch program accounts with context for either encoding. */
   async getProgramAccounts(
     programId: PublicKey,
-    configOrCommitment?: GetProgramAccountsConfig | Commitment,
+    configOrCommitment: GetProgramAccountsWithEncodingConfig &
+      Readonly<{withContext: true}>,
+  ): Promise<RpcResponseAndContext<ProgramAccountsWithEncodingResponse>>;
+
+  /** Fetch program accounts without context for either encoding. */
+  async getProgramAccounts(
+    programId: PublicKey,
+    configOrCommitment: GetProgramAccountsWithEncodingConfig &
+      Readonly<{withContext?: false}>,
+  ): Promise<ProgramAccountsWithEncodingResponse>;
+
+  /**
+   * Fetch all the accounts owned by the specified program id. The shape of
+   * the account data depends on the `encoding` of the config, and the
+   * accounts are wrapped with context when `withContext` is `true`.
+   */
+  async getProgramAccounts(
+    programId: PublicKey,
+    configOrCommitment?: GetProgramAccountsWithEncodingConfig | Commitment,
   ): Promise<
-    | GetProgramAccountsResponse
-    | RpcResponseAndContext<GetProgramAccountsResponse>
+    | ProgramAccountsWithEncodingResponse
+    | RpcResponseAndContext<ProgramAccountsWithEncodingResponse>
+  >;
+
+  async getProgramAccounts(
+    programId: PublicKey,
+    configOrCommitment?: GetProgramAccountsWithEncodingConfig | Commitment,
+  ): Promise<
+    | ProgramAccountsWithEncodingResponse
+    | RpcResponseAndContext<ProgramAccountsWithEncodingResponse>
   > {
     const {commitment, config} =
       extractCommitmentFromConfig(configOrCommitment);
-    const configWithoutEncoding = config || {};
     const rpcCommitment = this._resolveCommitment(commitment);
-    const filters = getProgramAccountsRpcFilters(configWithoutEncoding.filters);
+    const filters = getProgramAccountsRpcFilters(config?.filters);
     const minContextSlot = coerceOptionalNumericToBigInt(
-      configWithoutEncoding.minContextSlot,
+      config?.minContextSlot,
       'minContextSlot',
     );
     const typedProgramId = programId.toBase58();
-    const rpcConfig = {
-      commitment: rpcCommitment,
-      dataSlice: configWithoutEncoding.dataSlice,
-      encoding: 'base64' as const,
-      filters,
-      minContextSlot,
-    };
+    const rentEpochError = 'Expected program account rentEpoch';
     try {
-      if (configWithoutEncoding.withContext === true) {
+      if (config?.encoding === 'jsonParsed') {
+        const rpcConfig = {
+          commitment: rpcCommitment,
+          encoding: 'jsonParsed' as const,
+          filters,
+          minContextSlot,
+        };
+        if (config.withContext === true) {
+          const response = await this._typedRpc
+            .getProgramAccounts(typedProgramId, {
+              ...rpcConfig,
+              withContext: true,
+            })
+            .send();
+
+          return {
+            context: response.context,
+            value: mapKeyedJsonParsedAccountInfos(
+              response.value,
+              rentEpochError,
+            ),
+          };
+        }
+
+        const response = await this._typedRpc
+          .getProgramAccounts(typedProgramId, rpcConfig)
+          .send();
+
+        return mapKeyedJsonParsedAccountInfos(response, rentEpochError);
+      }
+
+      const rpcConfig = {
+        commitment: rpcCommitment,
+        dataSlice: config?.dataSlice,
+        encoding: 'base64' as const,
+        filters,
+        minContextSlot,
+      };
+      if (config?.withContext === true) {
         const response = await this._typedRpc
           .getProgramAccounts(typedProgramId, {
             ...rpcConfig,
@@ -3975,10 +4087,7 @@ export class Connection
 
         return {
           context: response.context,
-          value: mapKeyedBase64AccountInfos(
-            response.value,
-            'Expected program account rentEpoch',
-          ),
+          value: mapKeyedBase64AccountInfos(response.value, rentEpochError),
         };
       }
 
@@ -3986,10 +4095,7 @@ export class Connection
         .getProgramAccounts(typedProgramId, rpcConfig)
         .send();
 
-      return mapKeyedBase64AccountInfos(
-        response,
-        'Expected program account rentEpoch',
-      );
+      return mapKeyedBase64AccountInfos(response, rentEpochError);
     } catch (error) {
       throwSolanaRpcErrorIfNeeded(
         error,
@@ -4001,7 +4107,8 @@ export class Connection
   /**
    * Fetch and parse all the accounts owned by the specified program id
    *
-   * @return {Promise<Array<{pubkey: PublicKey, account: AccountInfo<Uint8Array | ParsedAccountData>}>>}
+   * @deprecated Instead, call {@link getProgramAccounts} with
+   * `encoding: 'jsonParsed'`.
    */
   async getParsedProgramAccounts(
     programId: PublicKey,
@@ -4014,33 +4121,12 @@ export class Connection
   > {
     const {commitment, config} =
       extractCommitmentFromConfig(configOrCommitment);
-    const rpcCommitment = this._resolveCommitment(commitment);
-    const filters = getProgramAccountsRpcFilters(config?.filters);
-    const minContextSlot = coerceOptionalNumericToBigInt(
-      config?.minContextSlot,
-      'minContextSlot',
-    );
-
-    try {
-      const response = await this._typedRpc
-        .getProgramAccounts(programId.toBase58(), {
-          commitment: rpcCommitment,
-          encoding: 'jsonParsed',
-          filters,
-          minContextSlot,
-        })
-        .send();
-
-      return mapKeyedJsonParsedAccountInfos(
-        response,
-        'Expected program account rentEpoch',
-      );
-    } catch (error) {
-      throwSolanaRpcErrorIfNeeded(
-        error,
-        `failed to get accounts owned by program ${programId.toBase58()}`,
-      );
-    }
+    return await this.getProgramAccounts(programId, {
+      commitment,
+      encoding: 'jsonParsed',
+      filters: config?.filters,
+      minContextSlot: config?.minContextSlot,
+    });
   }
 
   /**
