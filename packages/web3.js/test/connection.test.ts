@@ -10817,6 +10817,7 @@ describe('Connection', function () {
               );
             },
           );
+          await connection.awaitSubscriptionReady(subscriptionId!);
           await connection.requestAirdrop(owner.publicKey, LAMPORTS_PER_SOL);
           const accountInfo = await accountInfoPromise;
           expect(accountInfo.lamports).to.eq(BigInt(LAMPORTS_PER_SOL));
@@ -10859,6 +10860,7 @@ describe('Connection', function () {
                 );
               },
             );
+            await connection.awaitSubscriptionReady(subscriptionId!);
 
             await helpers.airdrop({
               connection,
@@ -10970,6 +10972,7 @@ describe('Connection', function () {
               'processed',
             );
           });
+          await connection.awaitSubscriptionReady(subscriptionId!);
 
           // Execute a transaction so that we can pickup its logs.
           await connection.requestAirdrop(owner.publicKey, LAMPORTS_PER_SOL);
