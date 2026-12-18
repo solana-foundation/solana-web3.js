@@ -23,7 +23,7 @@ catalog:
   '@solana/wallet-standard-features': ^1.5.0
   '@solana/wallet-standard-util': ^1.2.0
   '@types/node': 26.6.12
-  '@types/react': ^19.3.3
+  '@types/react': ^19.3.4
   '@types/react-dom': ^19.3.0
   '@vitest/browser-playwright': 5.1.2
   '@wallet-standard/app': ^1.1.1
