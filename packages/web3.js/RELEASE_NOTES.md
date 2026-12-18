@@ -62,6 +62,8 @@ These notes summarize the user-facing changes that landed since 1.98.4.
 - `simulateTransaction` accepts `base64+zstd` and `jsonParsed` for `accounts.encoding` and forwards the requested encoding to the RPC. With `jsonParsed`, returned `accounts` data is `ParsedAccountData` when the RPC can parse the account and a base64 data tuple otherwise.
 - `getTokenAccountsByOwner` and `getTokenAccountsByDelegate` accept an `encoding` of `'base64'` (default) or `'jsonParsed'`, which returns each account's data as `ParsedAccountData`. `dataSlice` only applies to `'base64'`. The new `GetTokenAccountsByOwnerWithEncodingConfig` and `GetTokenAccountsByDelegateWithEncodingConfig` types describe the full configs.
 - `getParsedTokenAccountsByOwner` is deprecated. Call `getTokenAccountsByOwner` with `encoding: 'jsonParsed'` instead.
+- `getAccountInfo`, `getAccountInfoAndContext`, `getMultipleAccountsInfo`, and `getMultipleAccountsInfoAndContext` accept an `encoding` of `'base64'` (default, `Uint8Array` data) or `'jsonParsed'`, which returns `ParsedAccountData` when the RPC can parse the account and `Uint8Array` otherwise. Missing accounts are still `null`, and `dataSlice` only applies to `'base64'`. The new `GetAccountInfoWithEncodingConfig` and `GetMultipleAccountsWithEncodingConfig` types describe the full configs.
+- `getParsedAccountInfo` and `getMultipleParsedAccounts` are deprecated. Call `getAccountInfoAndContext` or `getMultipleAccountsInfoAndContext` with `encoding: 'jsonParsed'` instead.
 - Many RPC arrays and nested collections are now readonly, so code that mutates in place may need to spread or clone first.
 
 ### Addresses, transactions, and signing
