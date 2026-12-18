@@ -521,6 +521,93 @@ describe('Connection', function () {
       expect(block?.rewards?.[0].commissionBps).to.eq(550);
     });
 
+    describe('loadedAccountsDataSize', () => {
+      const signature =
+        '2V4fAa12MU5kgwwPmR8xmf2QQ6QkAUf68giQ89vZat4N8fCbN4ec4D8ZGxL8Liyp8xjJ1wvH6XhRar4gbmQjP5wM';
+      const transactionMeta = {
+        err: null,
+        fee: 5000,
+        innerInstructions: [],
+        loadedAccountsDataSize: 65536,
+        logMessages: [],
+        postBalances: [995000],
+        postTokenBalances: [],
+        preBalances: [1000000],
+        preTokenBalances: [],
+        rewards: [],
+        status: {Ok: null},
+      };
+      const transaction = {
+        message: {
+          accountKeys: [PublicKey.default.toBase58()],
+          header: {
+            numReadonlySignedAccounts: 0,
+            numReadonlyUnsignedAccounts: 0,
+            numRequiredSignatures: 1,
+          },
+          instructions: [],
+          recentBlockhash: SAMPLE_BLOCKHASH,
+        },
+        signatures: [signature],
+      };
+
+      function createConnection(result: unknown) {
+        return new Connection(url, {
+          fetch: (_url, options) => {
+            const body = JSON.parse(String(options?.body));
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({id: body.id, jsonrpc: '2.0', result}),
+                {
+                  headers: {'content-type': 'application/json'},
+                  status: 200,
+                },
+              ),
+            );
+          },
+        });
+      }
+
+      it('surfaces loadedAccountsDataSize on getTransaction meta', async () => {
+        const connection = createConnection({
+          blockTime: 1_700_000_000,
+          meta: transactionMeta,
+          slot: 100,
+          transaction,
+          version: 'legacy',
+        });
+
+        const response = await connection.getTransaction(signature, {
+          maxSupportedTransactionVersion: 0,
+        });
+
+        expect(response?.meta?.loadedAccountsDataSize).to.eq(65536);
+      });
+
+      it('surfaces loadedAccountsDataSize on getBlock transaction meta', async () => {
+        const connection = createConnection({
+          blockHeight: 100,
+          blockTime: 1_700_000_000,
+          blockhash: SAMPLE_BLOCKHASH,
+          parentSlot: 99,
+          previousBlockhash: SAMPLE_BLOCKHASH,
+          rewards: [],
+          transactions: [
+            {meta: transactionMeta, transaction, version: 'legacy'},
+          ],
+        });
+
+        const block = await connection.getBlock(100, {
+          maxSupportedTransactionVersion: 0,
+          transactionDetails: 'full',
+        });
+
+        expect(block?.transactions[0].meta?.loadedAccountsDataSize).to.eq(
+          65536,
+        );
+      });
+    });
+
     it('exposes framework-agnostic RPC configuration', async () => {
       const headers = {
         Authorization: 'Bearer 123',
@@ -5800,6 +5887,7 @@ describe('Connection', function () {
       const encodedTransactionMeta = {
         err: null,
         fee: 5000,
+        loadedAccountsDataSize: 65536,
         postBalances: [499260347379, 1],
         preBalances: [499260352380, 1],
         status: {Ok: null},
@@ -5868,6 +5956,7 @@ describe('Connection', function () {
           expect(response.blockTime).to.eq(1614281964n);
           expect(response.slot).to.eq(5n);
           expect(response.meta?.fee).to.eq(5000n);
+          expect(response.meta?.loadedAccountsDataSize).to.eq(65536);
         });
       }
 
@@ -6417,6 +6506,7 @@ describe('Connection', function () {
       const fullTransactionMeta = {
         err: null,
         fee: 5000,
+        loadedAccountsDataSize: 65536,
         postBalances: [499260347380, 1],
         preBalances: [499260352380, 1],
         status: {Ok: null},
@@ -6615,6 +6705,7 @@ describe('Connection', function () {
         expect(transaction.transactionIndex).to.eq(2);
         expect(transaction.version).to.eq(0);
         expect(transaction.meta?.fee).to.eq(5000n);
+        expect(transaction.meta?.loadedAccountsDataSize).to.eq(65536);
         expect(transaction.transaction.signatures).to.eql([signature]);
         const message = transaction.transaction.message;
         invariant(message instanceof MessageV0);
@@ -6738,6 +6829,7 @@ describe('Connection', function () {
         const [transaction] = response.data;
         expect(transaction.transactionIndex).to.eq(2);
         expect(transaction.meta?.fee).to.eq(5000n);
+        expect(transaction.meta?.loadedAccountsDataSize).to.eq(65536);
         const [accountKey] = transaction.transaction.message.accountKeys;
         expect(accountKey.pubkey.toBase58()).to.eq(address.toBase58());
         expect(accountKey.signer).to.be.true;
@@ -6777,6 +6869,7 @@ describe('Connection', function () {
         const [transaction] = response.data;
         expect(transaction.transaction).to.eql([wireTransaction, 'base64']);
         expect(transaction.meta?.fee).to.eq(5000n);
+        expect(transaction.meta?.loadedAccountsDataSize).to.eq(65536);
         expect(transaction.slot).to.eq(5n);
         expect(transaction.transactionIndex).to.eq(2);
       });
