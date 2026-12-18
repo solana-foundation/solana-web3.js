@@ -1,0 +1,26 @@
+{
+  "name": "@solana/web3.js-example-pq",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Node script that sends a v2 transaction signed with ML-DSA-44 using the experimental build of @solana/web3.js",
+  "type": "module",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "scripts": {
+    "start": "node src/v2-transaction.ts",
+    "test:lint": "oxlint --deny-warnings src/",
+    "test:lint:fix": "oxlint --fix src/",
+    "test:format": "oxfmt --check src/",
+    "test:format:fix": "oxfmt src/",
+    "test:typecheck:experimental": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@solana-program/memo": "catalog:",
+    "@solana/web3.js": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

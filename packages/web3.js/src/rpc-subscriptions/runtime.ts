@@ -33,6 +33,7 @@ import {
   type Slot,
   type SolanaRpcResponse,
   type TransactionError,
+  type TransactionId,
   type UnixTimestamp,
 } from '@solana/kit';
 import type {
@@ -40,6 +41,7 @@ import type {
   SolanaRpcSubscriptionsApiUnstable,
 } from '@solana/rpc-subscriptions-api';
 
+import {isSignatureOrTransactionId} from '../kit-adapters/request';
 import {
   ConnectionSubscriptionRegistry,
   type SubscriptionHandle,
@@ -91,7 +93,7 @@ export type RpcWebSocketLogsNotification = RpcWebSocketSubscriptionNotification<
     Readonly<{
       err: TransactionError | null;
       logs: readonly string[];
-      signature: Signature;
+      signature: Signature | TransactionId;
     }>
   >
 >;
@@ -562,7 +564,9 @@ export class KitSubscriptionRuntime<
 
         case 'signature': {
           const typedSignature = spec.signature;
-          assertIsSignature(typedSignature);
+          if (!isSignatureOrTransactionId(typedSignature)) {
+            assertIsSignature(typedSignature);
+          }
           return this._createSubscriptionHandle(
             this._subscriptions
               .signatureNotifications(typedSignature, spec.options)

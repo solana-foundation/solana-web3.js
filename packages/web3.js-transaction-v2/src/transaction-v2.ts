@@ -1,7 +1,12 @@
 import {blake3} from '@noble/hashes/blake3';
 import {
+  ED25519_SIGNATURE_SCHEME,
+  encodeTypedSignature,
   getBase16Decoder,
   getCompiledTransactionMessageDecoder,
+  getTypedSignatureLength,
+  ML_DSA_44_SIGNATURE_SCHEME,
+  type ReadonlyUint8Array,
 } from '@solana/kit';
 import {
   type Blockhash,
@@ -9,6 +14,7 @@ import {
   type Keypair,
   MessageV1,
   type PublicKey,
+  type SerializeConfig,
   TransactionMessage,
   type V1TransactionConfig,
 } from '@solana/web3.js';
@@ -16,7 +22,6 @@ import {ML_DSA_44} from '@solana/web3.js-signature-schemes';
 
 import {
   createMlDsa44SignerAddress,
-  ML_DSA_44_SCHEME,
   MlDsa44Keypair,
 } from './ml-dsa-44-keypair.js';
 
@@ -34,13 +39,12 @@ export const TRANSACTION_V2_SIZE_LIMITS: ReadonlyArray<TransactionV2SizeLimit> =
 export const DEFAULT_TRANSACTION_V2_SIZE_LIMIT: TransactionV2SizeLimit = 8192;
 
 const MAX_SIGNERS = 12;
+const MAX_ACCOUNT_ADDRESSES = 64;
+const MAX_INSTRUCTIONS = 64;
+const MAX_ACCOUNTS_PER_INSTRUCTION = 255;
 const V1_VERSION_BYTE = 0x81;
 const V2_VERSION_BYTE = 0x82;
-const ED25519_SCHEME = 0x00;
 const ED25519_SIGNATURE_LENGTH = 64;
-const ED25519_ENTRY_LENGTH = 1 + ED25519_SIGNATURE_LENGTH;
-const ML_DSA_44_ENTRY_LENGTH =
-  1 + 1 + ML_DSA_44.publicKeyLength + ML_DSA_44.signatureLength;
 
 const MESSAGE_DECODER = getCompiledTransactionMessageDecoder();
 const TRANSACTION_ID_PREFIX = new TextEncoder().encode('solana-tx-message-v1');
@@ -291,8 +295,10 @@ export class TransactionV2 {
    * An ML-DSA-44 signature is rejected unless its public key and bump derive
    * `signer`. It must be made with the pure ML-DSA variant over
    * {@link TransactionV2.serializeMessage} with the 32 bytes of `signer` as
-   * its context string, as {@link MlDsa44Keypair.signBytes} does. The
-   * signature itself is checked by {@link TransactionV2.verifySignatures}.
+   * its context string, as {@link MlDsa44Keypair.signBytes} does. An Ed25519
+   * signature of 64 zero bytes is rejected, as the wire format uses it to mark
+   * a missing signature. The signature itself is checked by
+   * {@link TransactionV2.verifySignatures}.
    */
   async addSignature(
     signer: PublicKey,
@@ -333,21 +339,30 @@ export class TransactionV2 {
   /**
    * Serialize the transaction in the v2 wire format.
    *
-   * Throws when any required signer has not signed, as there is no wire
-   * format for a partially signed v2 transaction, or when the result exceeds
-   * {@link TransactionV2.sizeLimit}. It does not verify the signatures; call
+   * A missing signature is written as an Ed25519 typed signature of 64 zero
+   * bytes, whatever scheme its signer uses, which {@link TransactionV2.from}
+   * reads back as missing.
+   *
+   * Throws when the result exceeds {@link TransactionV2.sizeLimit}, or, unless
+   * `config.requireAllSignatures` is `false`, when any required signer has not
+   * signed. It does not verify the signatures; call
    * {@link TransactionV2.verifySignatures} first for that.
+   *
+   * @param config.requireAllSignatures Require a signature from every
+   * required signer (default: true)
    */
-  serialize(): Uint8Array {
+  serialize(
+    config?: Pick<SerializeConfig, 'requireAllSignatures'>,
+  ): Uint8Array {
     const {bytes, signers} = this.#compile();
     const missing = signers.filter((_, index) => !this.#signatures[index]);
-    if (missing.length > 0) {
+    if (missing.length > 0 && (config?.requireAllSignatures ?? true)) {
       throw new Error(
         `Missing signature for signer(s) [${missing.map(key => key.toBase58()).join(', ')}]`,
       );
     }
     const entries = signers.map((_, index) =>
-      encodeTypedSignature(this.#signatures[index]!),
+      encodeTypedSignatureEntry(this.#signatures[index] ?? null),
     );
     const length = entries.reduce(
       (total, entry) => total + entry.length,
@@ -372,7 +387,8 @@ export class TransactionV2 {
    * Parse a v2 wire transaction.
    *
    * The result keeps the original message bytes, so signing it signs the
-   * same bytes and it serializes back to the same bytes.
+   * same bytes and it serializes back to the same bytes. An Ed25519 typed
+   * signature of 64 zero bytes is read as a missing signature.
    *
    * @param opts.sizeLimit Maximum size in bytes of `wireTransaction` and of
    * the result when serialized (default:
@@ -398,25 +414,34 @@ export class TransactionV2 {
         `Expected v2 transaction version byte 0x82 but found 0x${(wire[0] ?? 0).toString(16).padStart(2, '0')}`,
       );
     }
+    const [, messageLength] = MESSAGE_DECODER.read(wire, 0);
     // The message is encoded exactly as a v1 message apart from its version
-    // byte, so the v1 decoder finds where it ends and the typed signatures
-    // begin.
-    const v1Bytes = Uint8Array.from(wire);
+    // byte, so it is read as a v1 message.
+    const v1Bytes = wire.slice(0, messageLength);
     v1Bytes[0] = V1_VERSION_BYTE;
-    const [, messageLength] = MESSAGE_DECODER.read(v1Bytes, 0);
-    const message = MessageV1.deserialize(v1Bytes.subarray(0, messageLength));
+    const message = MessageV1.deserialize(v1Bytes);
+    assertMessageLimits(message);
     const {numRequiredSignatures} = message.header;
-    assertSignerCount(numRequiredSignatures);
     if (message.staticAccountKeys.length < numRequiredSignatures) {
       throw new Error('Message has fewer addresses than required signatures');
     }
-    const signers = message.staticAccountKeys.slice(0, numRequiredSignatures);
+    const {staticAccountKeys} = message;
+    const duplicate = staticAccountKeys.find(
+      (address, index) =>
+        staticAccountKeys.findIndex(key => key.equals(address)) !== index,
+    );
+    if (duplicate) {
+      throw new Error(`Duplicate address ${duplicate.toBase58()}`);
+    }
+    const signers = staticAccountKeys.slice(0, numRequiredSignatures);
 
-    const signatures: TypedSignature[] = [];
+    const signatures: Array<TypedSignature | null> = [];
     let offset = messageLength;
     for (const [index, signer] of signers.entries()) {
       const [signature, next] = decodeTypedSignature(wire, offset, index);
-      await assertTypedSignatureMatchesSigner(signature, signer);
+      if (signature) {
+        await assertTypedSignatureMatchesSigner(signature, signer);
+      }
       signatures.push(signature);
       offset = next;
     }
@@ -483,8 +508,8 @@ export class TransactionV2 {
       recentBlockhash: this.#recentBlockhash,
       transactionConfig: this.#config,
     });
+    assertMessageLimits(message);
     const {numRequiredSignatures} = message.header;
-    assertSignerCount(numRequiredSignatures);
     const bytes = message.serialize();
     bytes[0] = V2_VERSION_BYTE;
     if (!this.#message || !equalBytes(this.#message.bytes, bytes)) {
@@ -552,7 +577,7 @@ async function signTyped(
   const signature = Uint8Array.from(
     await signer.signBytes(Uint8Array.from(message)),
   );
-  assertLength(signature, ED25519_SIGNATURE_LENGTH, 'Ed25519 signature');
+  assertEd25519Signature(signature);
   return {scheme: 'ed25519', signature};
 }
 
@@ -570,11 +595,35 @@ function toSizeLimit(sizeLimit: number | undefined): TransactionV2SizeLimit {
   return sizeLimit as TransactionV2SizeLimit;
 }
 
-function assertSignerCount(count: number) {
-  if (count < 1 || count > MAX_SIGNERS) {
+/**
+ * Checks the limits that v1 and v2 messages share: 1 to 12 signers, and at
+ * most 64 account addresses, 64 instructions and 255 accounts per
+ * instruction.
+ */
+function assertMessageLimits(message: MessageV1) {
+  const {header, staticAccountKeys, compiledInstructions} = message;
+  const signerCount = header.numRequiredSignatures;
+  if (signerCount < 1 || signerCount > MAX_SIGNERS) {
     throw new Error(
-      `v2 transactions require 1 to ${MAX_SIGNERS} signers but found ${count}`,
+      `v2 transactions require 1 to ${MAX_SIGNERS} signers but found ${signerCount}`,
     );
+  }
+  if (staticAccountKeys.length > MAX_ACCOUNT_ADDRESSES) {
+    throw new Error(
+      `v2 transactions support at most ${MAX_ACCOUNT_ADDRESSES} account addresses but found ${staticAccountKeys.length}`,
+    );
+  }
+  if (compiledInstructions.length > MAX_INSTRUCTIONS) {
+    throw new Error(
+      `v2 transactions support at most ${MAX_INSTRUCTIONS} instructions but found ${compiledInstructions.length}`,
+    );
+  }
+  for (const [index, {accountKeyIndexes}] of compiledInstructions.entries()) {
+    if (accountKeyIndexes.length > MAX_ACCOUNTS_PER_INSTRUCTION) {
+      throw new Error(
+        `v2 transactions support at most ${MAX_ACCOUNTS_PER_INSTRUCTION} accounts per instruction but instruction ${index} has ${accountKeyIndexes.length}`,
+      );
+    }
   }
 }
 
@@ -582,6 +631,19 @@ function assertLength(bytes: Uint8Array, length: number, name: string) {
   if (bytes.length !== length) {
     throw new Error(
       `${name} must be ${length} bytes but found ${bytes.length}`,
+    );
+  }
+}
+
+/**
+ * Checks that an Ed25519 signature is 64 bytes and not all zeros, which the
+ * wire format reserves for a missing signature.
+ */
+function assertEd25519Signature(signature: Uint8Array) {
+  assertLength(signature, ED25519_SIGNATURE_LENGTH, 'Ed25519 signature');
+  if (signature.every(byte => byte === 0)) {
+    throw new Error(
+      'An Ed25519 signature of 64 zero bytes marks a missing signature',
     );
   }
 }
@@ -595,11 +657,7 @@ async function assertTypedSignatureMatchesSigner(
   signer: PublicKey,
 ) {
   if (signature.scheme === 'ed25519') {
-    assertLength(
-      signature.signature,
-      ED25519_SIGNATURE_LENGTH,
-      'Ed25519 signature',
-    );
+    assertEd25519Signature(signature.signature);
     return;
   }
   assertLength(
@@ -656,47 +714,64 @@ async function verifyTypedSignature(
   }
 }
 
-function encodeTypedSignature(signature: TypedSignature): Uint8Array {
-  if (signature.scheme === 'ed25519') {
-    const entry = new Uint8Array(ED25519_ENTRY_LENGTH);
-    entry[0] = ED25519_SCHEME;
-    entry.set(signature.signature, 1);
-    return entry;
+/**
+ * Encodes a typed signature, writing a missing one as an Ed25519 typed
+ * signature of 64 zero bytes.
+ */
+function encodeTypedSignatureEntry(
+  signature: TypedSignature | null,
+): ReadonlyUint8Array {
+  if (signature?.scheme === 'ml-dsa-44') {
+    return encodeTypedSignature({
+      bump: signature.bump,
+      publicKey: signature.mlDsaPublicKey,
+      scheme: ML_DSA_44_SIGNATURE_SCHEME,
+      signature: signature.signature,
+    });
   }
-  const entry = new Uint8Array(ML_DSA_44_ENTRY_LENGTH);
-  entry[0] = ML_DSA_44_SCHEME;
-  entry[1] = signature.bump;
-  entry.set(signature.mlDsaPublicKey, 2);
-  entry.set(signature.signature, 2 + ML_DSA_44.publicKeyLength);
+  const entry = new Uint8Array(
+    getTypedSignatureLength(ED25519_SIGNATURE_SCHEME),
+  );
+  entry[0] = ED25519_SIGNATURE_SCHEME;
+  if (signature) {
+    entry.set(signature.signature, 1);
+  }
   return entry;
 }
 
+/**
+ * Decodes the typed signature at `offset`, returning `null` for an Ed25519
+ * typed signature of 64 zero bytes, which marks a missing signature.
+ */
 function decodeTypedSignature(
   bytes: Uint8Array,
   offset: number,
   index: number,
-): [TypedSignature, number] {
+): [TypedSignature | null, number] {
   const scheme = bytes[offset];
-  const entryLength =
-    scheme === ED25519_SCHEME
-      ? ED25519_ENTRY_LENGTH
-      : scheme === ML_DSA_44_SCHEME
-        ? ML_DSA_44_ENTRY_LENGTH
-        : undefined;
   if (scheme === undefined) {
     throw new Error(`Typed signature ${index} is missing`);
   }
-  if (entryLength === undefined) {
+  if (
+    scheme !== ED25519_SIGNATURE_SCHEME &&
+    scheme !== ML_DSA_44_SIGNATURE_SCHEME
+  ) {
     throw new Error(
       `Typed signature ${index} has unknown signature scheme 0x${scheme.toString(16).padStart(2, '0')}`,
     );
   }
-  const end = offset + entryLength;
+  const end = offset + getTypedSignatureLength(scheme);
   if (end > bytes.length) {
     throw new Error(`Typed signature ${index} is truncated`);
   }
-  if (scheme === ED25519_SCHEME) {
-    return [{scheme: 'ed25519', signature: bytes.slice(offset + 1, end)}, end];
+  if (scheme === ED25519_SIGNATURE_SCHEME) {
+    const signature = bytes.slice(offset + 1, end);
+    return [
+      signature.some(byte => byte !== 0)
+        ? {scheme: 'ed25519', signature}
+        : null,
+      end,
+    ];
   }
   const publicKeyStart = offset + 2;
   const signatureStart = publicKeyStart + ML_DSA_44.publicKeyLength;

@@ -10,6 +10,9 @@
     "@solana/rpc-types": {
       "Lamports": "https://www.solanakit.com/api/type-aliases/Lamports",
       "MicroLamports": "https://www.solanakit.com/api/type-aliases/MicroLamports"
+    },
+    "@solana/transactions": {
+      "TransactionId": "https://www.solanakit.com/api/type-aliases/GetSignaturesForAddressApi"
     }
   },
   "intentionallyNotExported": [

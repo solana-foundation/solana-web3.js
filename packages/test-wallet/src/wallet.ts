@@ -65,11 +65,9 @@ function summarizeTransaction(wire: Uint8Array) {
   const {messageBytes} = getTransactionCodec().decode(wire);
   const message = getCompiledTransactionMessageDecoder().decode(messageBytes);
   const programIndices =
-    message.version === 1
-      ? message.instructionHeaders.map(header => header.programAccountIndex)
-      : message.instructions.map(
-          instruction => instruction.programAddressIndex,
-        );
+    message.version === 'legacy' || message.version === 0
+      ? message.instructions.map(instruction => instruction.programAddressIndex)
+      : message.instructionHeaders.map(header => header.programAccountIndex);
   const programs = [
     ...new Set(programIndices.map(index => message.staticAccounts[index]!)),
   ] as string[];

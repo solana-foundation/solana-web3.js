@@ -46,7 +46,7 @@
     "test:typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json"
   },
   "dependencies": {
-    "@noble/post-quantum": "^0.7.1"
+    "@noble/post-quantum": "^0.8.0"
   },
   "devDependencies": {
     "@solana/web3.js": "workspace:*",

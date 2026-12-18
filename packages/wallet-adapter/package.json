@@ -61,7 +61,7 @@
     "test:install": "./scripts/check-install.sh"
   },
   "peerDependencies": {
-    "@solana/kit": "^8.6.0",
+    "@solana/kit": "^8.6.0 || 8.7.0-experimental-20261218140548",
     "@solana/web3.js": "^3.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

@@ -184,6 +184,20 @@ jobs:
       - name: Run Unit Tests
         run: pnpm --filter @solana/web3.js-transaction-v2 run test:unit
 
+      - name: Enforce Code Formatting (Example)
+        run: pnpm --filter @solana/web3.js-example-pq run test:format
+
+      - name: Enforce Lint (Example)
+        run: pnpm --filter @solana/web3.js-example-pq run test:lint
+
+      - name: Compile Experimental web3.js Types
+        env:
+          WEB3JS_EXPERIMENTAL: 1
+        run: pnpm --filter @solana/web3.js run compile:typedefs
+
+      - name: Typecheck Example
+        run: pnpm --filter @solana/web3.js-example-pq run test:typecheck:experimental
+
   wallet-adapter:
     name: wallet-adapter - Lint, Build, and Test
     runs-on: ubuntu-latest
