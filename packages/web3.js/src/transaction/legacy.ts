@@ -37,6 +37,16 @@ type MessageSignednessErrors = {
  */
 export type TransactionSignature = string;
 
+/**
+ * ID of a v2 transaction (SIMD-0759) as 64 lowercase hex characters: the
+ * BLAKE3 hash of `"solana-tx-message-v1"` followed by the message bytes.
+ *
+ * A v2 transaction's fee payer signature does not identify it, so RPC methods
+ * return and accept this ID in place of a {@link TransactionSignature} for v2
+ * transactions. The format comes from sRFC 19, a draft, and may change.
+ */
+export type TransactionId = string;
+
 export const enum TransactionStatus {
   BLOCKHEIGHT_EXCEEDED,
   PROCESSED,

@@ -133,24 +133,21 @@ An ML-DSA-44 signer's address is the off-curve System Program address derived fr
 
 An ML-DSA-44 signature is 2,420 bytes and randomized, so the first signature no longer identifies a transaction, and SIMD-0759 defines no ID of its own. `transaction.id` returns the ID that [sRFC 19](https://github.com/solana-foundation/SRFCs/discussions/19) (draft) defines: `BLAKE3("solana-tx-message-v1" || message bytes)`, 32 bytes, as 64 lowercase hex characters. It depends only on the message, so it is known before anyone signs and stays the same when a signer signs again. Like `message`, it throws until the fee payer and blockhash are set. The sRFC is a draft, so the hash, the hex text format and how RPC methods accept the ID may change.
 
-For a v2 transaction, the reference RPC's `sendTransaction` returns this hex ID, and its `getSignatureStatuses` and `getTransaction` accept it in place of a signature; `getTransaction` also needs `maxSupportedTransactionVersion`, such as 255.
+For a v2 transaction, the reference RPC's `sendTransaction` returns this hex ID, and its `getSignatureStatuses`, `getTransaction`, `getSignaturesForAddress` (`before` and `until`) and `signatureSubscribe` accept it in place of a signature; `getTransaction` also needs `maxSupportedTransactionVersion`, such as 255. Its `getSignaturesForAddress` results and `logsSubscribe` notifications carry the ID in their `signature` field, which `connection.getSignaturesForAddress` and `connection.onLogs` return unchanged.
 
-`connection.sendRawTransaction` returns that hex string unchanged, but web3.js rejects it everywhere it expects a base58 signature: `connection.confirmTransaction` and `connection.getSignatureStatuses` throw before calling the RPC, and `sendAndConfirmRawTransaction` sends the transaction and then throws while confirming it. Until that changes, confirmation needs a raw JSON-RPC call:
+`Connection` accepts the ID wherever it accepts a transaction signature for those methods, typed as `TransactionId`. `connection.sendRawTransaction` returns it unchanged; `connection.confirmTransaction`, with a signature string or any confirmation strategy, `connection.getSignatureStatus`, `connection.getSignatureStatuses`, `connection.getSignaturesForAddress`, `connection.onSignature` and `sendAndConfirmRawTransaction` pass it to the RPC:
 
 ```ts
-const response = await fetch('<v2 cluster RPC URL>', {
-  body: JSON.stringify({
-    id: 1,
-    jsonrpc: '2.0',
-    method: 'getSignatureStatuses',
-    params: [[transaction.id], {searchTransactionHistory: true}],
-  }),
-  headers: {'content-type': 'application/json'},
-  method: 'POST',
-});
-const {result} = await response.json();
-const status = result.value[0]; // null until the cluster has seen it
+const {blockhash, lastValidBlockHeight} = await connection.getLatestBlockhash();
+// Build and sign `transaction` with this blockhash, as above.
+const transactionId = await sendAndConfirmRawTransaction(
+  connection,
+  transaction.serialize(),
+  {blockhash, lastValidBlockHeight, signature: transaction.id},
+);
 ```
+
+A string that is neither a base58 signature nor 64 lowercase hex characters gets the same error as a malformed signature. `Connection` cannot read a v2 transaction back: given the ID and a `maxSupportedTransactionVersion` of 2 or more, `connection.getTransaction` and its variants throw `Unsupported transaction version: 2` in every encoding, and `VersionedTransaction.deserialize` rejects the v2 wire format.
 
 ### Bump
 

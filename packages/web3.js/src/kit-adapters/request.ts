@@ -9,6 +9,7 @@ import {
   assertIsSignature,
   getBase58Encoder,
   getBase64Codec,
+  isSignature,
   type Address,
   type Base58EncodedBytes,
   type Base64EncodedBytes,
@@ -20,6 +21,7 @@ import {
   type GetTransactionsForAddressApi,
   type Signature,
   type Slot,
+  type TransactionId,
   type UnixTimestamp,
 } from '@solana/kit';
 
@@ -47,6 +49,7 @@ import {
 
 const BASE58_ENCODER = getBase58Encoder();
 const BASE64_CODEC = getBase64Codec();
+const TRANSACTION_ID_PATTERN = /^[0-9a-f]{64}$/;
 
 export type TypedBlockWithoutTransactionsMode = 'none' | 'signatures';
 
@@ -173,6 +176,19 @@ function coerceToBase58EncodedBytes(bytes: string): Base58EncodedBytes {
 function coerceToBase64EncodedBytes(bytes: string): Base64EncodedBytes {
   BASE64_CODEC.encode(bytes);
   return bytes as Base64EncodedBytes;
+}
+
+/**
+ * Whether `value` identifies a transaction to the RPC: a base58-encoded
+ * signature, or a v2 transaction ID (64 lowercase hex characters).
+ */
+export function isSignatureOrTransactionId(
+  value: string,
+): value is Signature | TransactionId {
+  return (
+    typeof value === 'string' &&
+    (isSignature(value) || TRANSACTION_ID_PATTERN.test(value))
+  );
 }
 
 export function getTypedBlockConfigBase(

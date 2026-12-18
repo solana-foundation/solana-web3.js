@@ -11,6 +11,7 @@ import {
   singleInstructionPlan,
   SOLANA_ERROR__CODECS__EXPECTED_DECODER_TO_CONSUME_ENTIRE_BYTE_ARRAY,
   SOLANA_ERROR__SIGNER__EXPECTED_TRANSACTION_PARTIAL_SIGNER,
+  SOLANA_ERROR__TRANSACTION__EXCEEDS_SIZE_LIMIT,
   SOLANA_ERROR__TRANSACTION__NONCE_ACCOUNT_CANNOT_BE_IN_LOOKUP_TABLE,
   SolanaError,
   type Blockhash,
@@ -2328,6 +2329,62 @@ describe('VersionedTransaction', () => {
       expect(Buffer.from(versionedTx.signatures[0])).to.not.eql(
         Buffer.alloc(64),
       );
+    });
+
+    describe('signing size limit', () => {
+      const V1_TRANSACTION_SIZE_LIMIT = 8192;
+      let payer: Keypair;
+      let recentBlockhash: Blockhash;
+      const createTransactionOfSize = (size: number) => {
+        const createTransaction = (dataLength: number) =>
+          new VersionedTransaction(
+            new TransactionMessage({
+              payerKey: payer.publicKey,
+              recentBlockhash,
+              instructions: [
+                new TransactionInstruction({
+                  keys: [],
+                  programId: SystemProgram.programId,
+                  data: new Uint8Array(dataLength),
+                }),
+              ],
+            }).compileToV1Message(),
+          );
+        const overhead = createTransaction(0).serialize().length;
+        return createTransaction(size - overhead);
+      };
+      beforeAll(async () => {
+        payer = await generateKeypair();
+        recentBlockhash = await generateBlockhash();
+      });
+
+      it('signs a v1 transaction at the size limit', async () => {
+        const transaction = createTransactionOfSize(V1_TRANSACTION_SIZE_LIMIT);
+
+        await transaction.sign([payer]);
+
+        expect(transaction.serialize()).to.have.length(
+          V1_TRANSACTION_SIZE_LIMIT,
+        );
+        expect(Buffer.from(transaction.signatures[0])).to.not.eql(
+          Buffer.alloc(64),
+        );
+      });
+
+      it('refuses to sign a v1 transaction over the size limit', async () => {
+        const transaction = createTransactionOfSize(
+          V1_TRANSACTION_SIZE_LIMIT + 1,
+        );
+
+        const signPromise = transaction.sign([payer]);
+
+        await expect(signPromise).rejects.toThrow(
+          new SolanaError(SOLANA_ERROR__TRANSACTION__EXCEEDS_SIZE_LIMIT, {
+            transactionSize: V1_TRANSACTION_SIZE_LIMIT + 1,
+            transactionSizeLimit: V1_TRANSACTION_SIZE_LIMIT,
+          }),
+        );
+      });
     });
   });
 

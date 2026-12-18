@@ -76,7 +76,9 @@ export type CompileV1Args = {
  *   {@link V1TransactionConfig} instead of Compute Budget program instructions
  *   (which are no-ops inside a v1 transaction),
  * - does not support address lookup tables,
- * - may be up to 4096 bytes when serialized as a transaction (vs. 1232), and
+ * - may be up to 8192 bytes when serialized as a transaction (vs. 1232), the
+ *   SIMD-0742 limit that `VersionedTransaction.sign` enforces; clusters
+ *   without SIMD-0742 active reject v1 transactions over 4096 bytes, and
  * - uses a message-first wire envelope when framed as a transaction.
  *
  * Fetching v1 transactions over RPC requires passing

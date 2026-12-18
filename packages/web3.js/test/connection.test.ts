@@ -9,6 +9,7 @@ import {
 } from '@solana-program/token';
 import {
   appendTransactionMessageInstruction,
+  assertIsSignature,
   assertIsTransactionWithBlockhashLifetime,
   blockhash,
   createClient,
@@ -128,6 +129,9 @@ import {getUniqueAddress} from './utils/address';
 const SAMPLE_BLOCKHASH = blockhash(
   'EkSnNWidA2rMT4wAhyLQ6UxJ2yR6b6bJ7hVn6XK7rxJQ',
 );
+
+const SAMPLE_TRANSACTION_ID =
+  'd161d71145abeec5ef15abcf0459cec60a27321e2f0ac0ef7ace5254f5944476';
 
 const BASE58_CODEC = getBase58Codec();
 const BASE64_CODEC = getBase64Codec();
@@ -5753,6 +5757,311 @@ describe('Connection', function () {
         minContextSlot: 123n,
       });
       expect(response).to.eql([null, null]);
+    });
+
+    describe('v2 transaction IDs', () => {
+      const mockSignature =
+        'w2Zeq8YkpyB463DttvfzARD7k9ZxGEwbsEw4boEK7jDp3pfoxZbTdLFSsEPhzXhpCcjGi2kHtHFobgX49MMhbWt';
+      const confirmedStatus = {
+        confirmationStatus: 'confirmed',
+        confirmations: 1,
+        err: null,
+        slot: 3,
+      };
+      const getSignatureError = (value: string): Error => {
+        try {
+          assertIsSignature(value);
+        } catch (error) {
+          return error as Error;
+        }
+        throw new Error(`Expected \`${value}\` to be a malformed signature`);
+      };
+
+      it('returns the transaction ID that sendRawTransaction receives from the RPC', async () => {
+        const rawTransaction = new Uint8Array([1, 2, 3]);
+        await mockRpcResponse({
+          method: 'sendTransaction',
+          params: [
+            Buffer.from(rawTransaction).toString('base64'),
+            {encoding: 'base64', preflightCommitment: 'confirmed'},
+          ],
+          value: SAMPLE_TRANSACTION_ID,
+        });
+
+        const result = await connection.sendRawTransaction(rawTransaction);
+
+        expect(result).to.eq(SAMPLE_TRANSACTION_ID);
+      });
+
+      it('passes transaction IDs and signatures through to getSignatureStatuses', async () => {
+        await mockRpcResponse({
+          method: 'getSignatureStatuses',
+          params: [[SAMPLE_TRANSACTION_ID, mockSignature]],
+          value: [confirmedStatus, null],
+          withContext: true,
+        });
+
+        const response = await connection.getSignatureStatuses([
+          SAMPLE_TRANSACTION_ID,
+          mockSignature,
+        ]);
+
+        expect(response.value).to.have.length(2);
+        expect(response.value[0]).to.have.property(
+          'confirmationStatus',
+          'confirmed',
+        );
+        expect(response.value[1]).to.be.null;
+      });
+
+      it('passes a transaction ID through to getSignatureStatus', async () => {
+        await mockRpcResponse({
+          method: 'getSignatureStatuses',
+          params: [[SAMPLE_TRANSACTION_ID], {searchTransactionHistory: true}],
+          value: [null],
+          withContext: true,
+        });
+
+        const response = await connection.getSignatureStatus(
+          SAMPLE_TRANSACTION_ID,
+          {searchTransactionHistory: true},
+        );
+
+        expect(response.value).to.be.null;
+      });
+
+      it('passes a transaction ID through to getTransaction, getParsedTransaction, getTransactions and getParsedTransactions', async () => {
+        const versionedConfig = {
+          commitment: 'confirmed',
+          maxSupportedTransactionVersion: 255,
+        };
+        const parsedConfig = {commitment: 'confirmed', encoding: 'jsonParsed'};
+        for (const config of [
+          versionedConfig,
+          parsedConfig,
+          versionedConfig,
+          parsedConfig,
+        ]) {
+          await mockRpcResponse({
+            method: 'getTransaction',
+            params: [SAMPLE_TRANSACTION_ID, config],
+            value: null,
+          });
+        }
+
+        const responses = [
+          await connection.getTransaction(SAMPLE_TRANSACTION_ID, {
+            maxSupportedTransactionVersion: 255,
+          }),
+          await connection.getParsedTransaction(SAMPLE_TRANSACTION_ID),
+          ...(await connection.getTransactions([SAMPLE_TRANSACTION_ID], {
+            maxSupportedTransactionVersion: 255,
+          })),
+          ...(await connection.getParsedTransactions([SAMPLE_TRANSACTION_ID])),
+        ];
+
+        expect(responses).to.eql([null, null, null, null]);
+      });
+
+      it('rejects a v2 transaction returned by getTransaction as an unsupported version', async () => {
+        await mockRpcResponse({
+          method: 'getTransaction',
+          params: [
+            SAMPLE_TRANSACTION_ID,
+            {commitment: 'confirmed', maxSupportedTransactionVersion: 255},
+          ],
+          value: {
+            blockTime: null,
+            meta: null,
+            slot: 3,
+            transaction: {
+              message: {
+                accountKeys: [PublicKey.default.toBase58()],
+                header: {
+                  numReadonlySignedAccounts: 0,
+                  numReadonlyUnsignedAccounts: 0,
+                  numRequiredSignatures: 1,
+                },
+                instructions: [],
+                recentBlockhash: SAMPLE_BLOCKHASH,
+              },
+              signatures: [SAMPLE_TRANSACTION_ID],
+            },
+            version: 2,
+          },
+        });
+
+        const responsePromise = connection.getTransaction(
+          SAMPLE_TRANSACTION_ID,
+          {maxSupportedTransactionVersion: 255},
+        );
+
+        await expect(responsePromise).rejects.toThrow(
+          'Unsupported transaction version: 2',
+        );
+      });
+
+      it('passes transaction IDs through as the before and until bounds of getSignaturesForAddress', async () => {
+        const address = new PublicKey(1);
+        await mockRpcResponse({
+          method: 'getSignaturesForAddress',
+          params: [
+            address.toBase58(),
+            {
+              before: SAMPLE_TRANSACTION_ID,
+              commitment: 'confirmed',
+              until: SAMPLE_TRANSACTION_ID,
+            },
+          ],
+          value: [
+            {
+              blockTime: null,
+              confirmationStatus: 'finalized',
+              err: null,
+              memo: null,
+              signature: SAMPLE_TRANSACTION_ID,
+              slot: 3,
+            },
+          ],
+        });
+
+        const signatures = await connection.getSignaturesForAddress(address, {
+          before: SAMPLE_TRANSACTION_ID,
+          until: SAMPLE_TRANSACTION_ID,
+        });
+
+        expect(signatures).to.have.length(1);
+        expect(signatures[0].signature).to.eq(SAMPLE_TRANSACTION_ID);
+      });
+
+      [
+        {
+          name: 'the deprecated timeout strategy',
+          strategy: () => SAMPLE_TRANSACTION_ID,
+        },
+        {
+          name: 'the block height strategy',
+          strategy: async () => {
+            await mockRpcResponse({
+              method: 'getBlockHeight',
+              params: [{commitment: 'confirmed'}],
+              optional: true,
+              value: 1,
+            });
+            return {
+              blockhash: SAMPLE_BLOCKHASH,
+              lastValidBlockHeight: 3,
+              signature: SAMPLE_TRANSACTION_ID,
+            };
+          },
+        },
+        {
+          name: 'the durable nonce strategy',
+          strategy: async () => {
+            const nonceAccountPubkey = new PublicKey(1);
+            const nonceValue = blockhash(new PublicKey(2).toBase58());
+            await mockNonceAccountResponse(
+              nonceAccountPubkey.toBase58(),
+              nonceValue,
+              new PublicKey(3).toBase58(),
+              0,
+              {optional: true},
+            );
+            return {
+              minContextSlot: 0,
+              nonceAccountPubkey,
+              nonceValue,
+              signature: SAMPLE_TRANSACTION_ID,
+            };
+          },
+        },
+      ].forEach(({name, strategy}) => {
+        it(`confirms a transaction ID with ${name}`, async () => {
+          mockRpcMessage({
+            method: 'signatureSubscribe',
+            params: [SAMPLE_TRANSACTION_ID, {commitment: 'confirmed'}],
+            result: new Promise(() => {}), // Never resolve.
+          });
+          await mockRpcResponse({
+            method: 'getSignatureStatuses',
+            params: [[SAMPLE_TRANSACTION_ID]],
+            value: [confirmedStatus],
+            withContext: true,
+          });
+          const confirmationStrategy = await strategy();
+
+          const result =
+            typeof confirmationStrategy === 'string'
+              ? await connection.confirmTransaction(confirmationStrategy)
+              : await connection.confirmTransaction(confirmationStrategy);
+
+          expect(result.context).to.eql({slot: 11n});
+          expect(result.value).to.have.property('err', null);
+        });
+      });
+
+      it('confirms a transaction ID with sendAndConfirmRawTransaction', async () => {
+        const rawTransaction = new Uint8Array([1, 2, 3]);
+        await mockRpcResponse({
+          method: 'sendTransaction',
+          params: [
+            Buffer.from(rawTransaction).toString('base64'),
+            {encoding: 'base64', preflightCommitment: 'confirmed'},
+          ],
+          value: SAMPLE_TRANSACTION_ID,
+        });
+        mockRpcMessage({
+          method: 'signatureSubscribe',
+          params: [SAMPLE_TRANSACTION_ID, {commitment: 'confirmed'}],
+          result: new Promise(() => {}), // Never resolve.
+        });
+        await mockRpcResponse({
+          method: 'getSignatureStatuses',
+          params: [[SAMPLE_TRANSACTION_ID]],
+          value: [confirmedStatus],
+          withContext: true,
+        });
+
+        const result = await sendAndConfirmRawTransaction(
+          connection,
+          rawTransaction,
+          {commitment: 'confirmed'},
+        );
+
+        expect(result).to.eq(SAMPLE_TRANSACTION_ID);
+      });
+
+      [
+        SAMPLE_TRANSACTION_ID.toUpperCase(),
+        SAMPLE_TRANSACTION_ID.slice(1),
+        SAMPLE_TRANSACTION_ID + '0',
+      ].forEach(malformedTransactionId => {
+        describe(`given the malformed transaction ID \`${malformedTransactionId}\``, () => {
+          it('confirmTransaction rejects it as a malformed signature', async () => {
+            await expect(
+              connection.confirmTransaction({
+                blockhash: SAMPLE_BLOCKHASH,
+                lastValidBlockHeight: 9999,
+                signature: malformedTransactionId,
+              }),
+            ).rejects.toThrow('signature must be base58 encoded');
+          });
+
+          it('getSignatureStatus rejects it as a malformed signature', async () => {
+            await expect(
+              connection.getSignatureStatus(malformedTransactionId),
+            ).rejects.toThrow(getSignatureError(malformedTransactionId));
+          });
+
+          it('getSignaturesForAddress rejects it as a malformed signature', async () => {
+            await expect(
+              connection.getSignaturesForAddress(new PublicKey(1), {
+                before: malformedTransactionId,
+              }),
+            ).rejects.toThrow(getSignatureError(malformedTransactionId));
+          });
+        });
+      });
     });
 
     describe('encoded transactions', () => {

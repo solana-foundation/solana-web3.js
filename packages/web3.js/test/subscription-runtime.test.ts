@@ -19,6 +19,7 @@ type SubscriptionServer = Readonly<{
   close(): Promise<void>;
   serverSubscriptionIdsByMethod: Map<string, number>;
   sockets: WebSocket[];
+  subscribeParamsByMethod: Map<string, unknown>;
   subscribeRequestsBySocket: Map<WebSocket, number>;
   unsubscribeRequests: string[];
   url: string;
@@ -32,6 +33,7 @@ async function startSubscriptionServer(
   const sockets: WebSocket[] = [];
   const subscribeRequestsBySocket = new Map<WebSocket, number>();
   const serverSubscriptionIdsByMethod = new Map<string, number>();
+  const subscribeParamsByMethod = new Map<string, unknown>();
   const unsubscribeRequests: string[] = [];
   let nextServerSubscriptionId = 1;
 
@@ -42,6 +44,7 @@ async function startSubscriptionServer(
       const message = JSON.parse(String(rawMessage)) as {
         id?: number;
         method?: string;
+        params?: unknown;
       };
       if (message.id === undefined || message.method === undefined) {
         return;
@@ -60,6 +63,7 @@ async function startSubscriptionServer(
         socket,
         (subscribeRequestsBySocket.get(socket) ?? 0) + 1,
       );
+      subscribeParamsByMethod.set(message.method, message.params);
       if (shouldRejectSubscribe({id: message.id, method: message.method})) {
         socket.send(
           JSON.stringify({
@@ -93,6 +97,7 @@ async function startSubscriptionServer(
     },
     serverSubscriptionIdsByMethod,
     sockets,
+    subscribeParamsByMethod,
     subscribeRequestsBySocket,
     unsubscribeRequests,
     url: `ws://127.0.0.1:${port}`,
@@ -621,6 +626,46 @@ describe('KitSubscriptionRuntime', () => {
       ),
     ).to.be.false;
     await connection.removeAccountChangeListener(listenerId);
+  });
+
+  [
+    'w2Zeq8YkpyB463DttvfzARD7k9ZxGEwbsEw4boEK7jDp3pfoxZbTdLFSsEPhzXhpCcjGi2kHtHFobgX49MMhbWt',
+    'd161d71145abeec5ef15abcf0459cec60a27321e2f0ac0ef7ace5254f5944476',
+  ].forEach(signature => {
+    it(`sends \`${signature}\` unchanged in a signature subscription`, async () => {
+      server = await startSubscriptionServer();
+      const connection = createConnection();
+
+      const listenerId = connection.onSignature(signature, () => {});
+      try {
+        await connection.awaitSubscriptionReady(listenerId);
+
+        expect(server.subscribeParamsByMethod.get('signatureSubscribe')).to.eql(
+          [signature, {commitment: 'confirmed'}],
+        );
+      } finally {
+        await connection.removeSignatureListener(listenerId);
+      }
+    });
+  });
+
+  it('does not send a signature subscription for a malformed transaction ID', async () => {
+    server = await startSubscriptionServer();
+    const connection = createConnection();
+
+    const listenerId = connection.onSignature(
+      'D161D71145ABEEC5EF15ABCF0459CEC60A27321E2F0AC0EF7ACE5254F5944476',
+      () => {},
+    );
+    try {
+      const ready = connection.awaitSubscriptionReady(listenerId);
+
+      await expect(ready).rejects.toThrow(/failed to establish/);
+      expect(server.subscribeParamsByMethod.has('signatureSubscribe')).to.be
+        .false;
+    } finally {
+      await connection.removeSignatureListener(listenerId);
+    }
   });
 
   it('keeps a Kit slot subscription alive after the last Connection slot listener is removed and the idle-close delay passes', async () => {

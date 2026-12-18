@@ -8,7 +8,7 @@ import {
 } from '../connection';
 import type {ConfirmOptions} from '../connection';
 import {SendTransactionError} from '../errors';
-import type {TransactionSignature} from '../transaction';
+import type {TransactionId, TransactionSignature} from '../transaction';
 
 /**
  * Send and confirm a raw transaction
@@ -26,14 +26,15 @@ import type {TransactionSignature} from '../transaction';
  * @param {Uint8Array | Array<number>} rawTransaction
  * @param {TransactionConfirmationStrategy} confirmationStrategy
  * @param {ConfirmOptions} [options]
- * @returns {Promise<TransactionSignature>}
+ * @returns {Promise<TransactionSignature | TransactionId>} The transaction's
+ *   signature, or its {@link TransactionId} if it is a v2 transaction
  */
 export async function sendAndConfirmRawTransaction(
   connection: Connection,
   rawTransaction: Uint8Array | Array<number>,
   confirmationStrategy: TransactionConfirmationStrategy,
   options?: ConfirmOptions,
-): Promise<TransactionSignature>;
+): Promise<TransactionSignature | TransactionId>;
 
 /**
  * @deprecated Calling `sendAndConfirmRawTransaction()` without a `confirmationStrategy`
@@ -44,7 +45,7 @@ export async function sendAndConfirmRawTransaction(
   connection: Connection,
   rawTransaction: Uint8Array | Array<number>,
   options?: ConfirmOptions,
-): Promise<TransactionSignature>;
+): Promise<TransactionSignature | TransactionId>;
 
 export async function sendAndConfirmRawTransaction(
   connection: Connection,
@@ -54,7 +55,7 @@ export async function sendAndConfirmRawTransaction(
     | ConfirmOptions
     | undefined,
   maybeConfirmOptions?: ConfirmOptions,
-): Promise<TransactionSignature> {
+): Promise<TransactionSignature | TransactionId> {
   let confirmationStrategy: TransactionConfirmationStrategy | undefined;
   let options: ConfirmOptions | undefined;
   if (

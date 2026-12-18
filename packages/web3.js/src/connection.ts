@@ -96,6 +96,7 @@ import {
   getProgramAccountsRpcFilters,
   getTokenAccountsRpcFilter,
   getTypedBlockWithoutTransactionsConfig,
+  isSignatureOrTransactionId,
   type TypedBlocksRequestConfig,
   type TypedBlockRequestConfig,
   type TypedEncodedFullBlockConfig,
@@ -209,7 +210,7 @@ import {
   TransactionVersion,
   VersionedTransaction,
 } from './transaction';
-import type {TransactionSignature} from './transaction';
+import type {TransactionId, TransactionSignature} from './transaction';
 import {
   TransactionExpiredBlockheightExceededError,
   TransactionExpiredNonceInvalidError,
@@ -434,16 +435,16 @@ export type Vote = {
 export type Logs = {
   err: TransactionError | null;
   logs: string[];
-  signature: string;
+  signature: TransactionSignature | TransactionId;
 };
 
 function assertIsTransactionSignatureArray(
-  signatures: readonly TransactionSignature[],
+  signatures: readonly (TransactionSignature | TransactionId)[],
 ): asserts signatures is Parameters<
   GetSignatureStatusesApi['getSignatureStatuses']
 >[0] {
   for (const signature of signatures) {
-    assertIsSignature(signature);
+    if (!isSignatureOrTransactionId(signature)) assertIsSignature(signature);
   }
 }
 
@@ -511,12 +512,12 @@ export type ConfirmOptions = SendOptions & {
  */
 export type SignaturesForAddressOptions = {
   /**
-   * Start searching backwards from this transaction signature.
+   * Start searching backwards from this transaction signature, or v2 transaction ID.
    * @remarks If not provided the search starts from the highest max confirmed block.
    */
-  before?: TransactionSignature;
-  /** Search until this transaction signature is reached, if found before `limit`. */
-  until?: TransactionSignature;
+  before?: TransactionSignature | TransactionId;
+  /** Search until this transaction signature, or v2 transaction ID, is reached, if found before `limit`. */
+  until?: TransactionSignature | TransactionId;
   /** Maximum transaction signatures to return (between 1 and 1,000, default: 1,000). */
   limit?: number;
   /** The minimum slot that the request can be evaluated at */
@@ -686,7 +687,7 @@ export type BaseTransactionConfirmationStrategy = Readonly<{
    * {@link Connection.confirmTransaction}.
    */
   abortSignal?: AbortSignal;
-  signature: TransactionSignature;
+  signature: TransactionSignature | TransactionId;
 }>;
 
 export type SubscriptionReadyConfig = Readonly<{
@@ -2557,10 +2558,10 @@ async function fetchBlockSignaturesFromRpc(
 }
 
 async function fetchTransactionsBySignature<TConfig, TResponse>(
-  signatures: TransactionSignature[],
+  signatures: Array<TransactionSignature | TransactionId>,
   config: TConfig,
   fetcher: (
-    signature: TransactionSignature,
+    signature: TransactionSignature | TransactionId,
     config: TConfig,
   ) => Promise<TResponse>,
 ): Promise<TResponse[]> {
@@ -2906,7 +2907,10 @@ export type SignatureStatus = {
  * A confirmed signature with its status
  */
 export type ConfirmedSignatureInfo = Readonly<
-  Overwrite<GetSignaturesForAddressKitResult[number], {signature: string}>
+  Overwrite<
+    GetSignaturesForAddressKitResult[number],
+    {signature: TransactionSignature | TransactionId}
+  >
 >;
 
 /**
@@ -3893,6 +3897,9 @@ export class Connection
   /**
    * Wait for a transaction to reach the requested commitment.
    *
+   * The strategy's `signature` is the transaction's signature, or its
+   * {@link TransactionId} if it is a v2 transaction.
+   *
    * A blockheight strategy polls the block height until it passes
    * `lastValidBlockHeight`, and a durable nonce strategy polls the nonce
    * account until the nonce advances. The strategy then checks the signature
@@ -3938,12 +3945,15 @@ export class Connection
   /** @deprecated Instead, call `confirmTransaction` and pass in {@link TransactionConfirmationStrategy} */
 
   confirmTransaction(
-    strategy: TransactionSignature,
+    strategy: TransactionSignature | TransactionId,
     commitment?: Commitment,
   ): Promise<RpcResponseAndContext<SignatureResult>>;
 
   async confirmTransaction(
-    strategy: TransactionConfirmationStrategy | TransactionSignature,
+    strategy:
+      | TransactionConfirmationStrategy
+      | TransactionSignature
+      | TransactionId,
     commitment?: Commitment,
   ): Promise<RpcResponseAndContext<SignatureResult>> {
     let rawSignature: string;
@@ -3959,15 +3969,17 @@ export class Connection
       rawSignature = config.signature;
     }
 
-    let decodedSignature;
+    if (!isSignatureOrTransactionId(rawSignature)) {
+      let decodedSignature;
 
-    try {
-      decodedSignature = BASE58_ENCODER.encode(rawSignature);
-    } catch {
-      throw new Error('signature must be base58 encoded: ' + rawSignature);
+      try {
+        decodedSignature = BASE58_ENCODER.encode(rawSignature);
+      } catch {
+        throw new Error('signature must be base58 encoded: ' + rawSignature);
+      }
+
+      assert(decodedSignature.length === 64, 'signature has invalid length');
     }
-
-    assert(decodedSignature.length === 64, 'signature has invalid length');
 
     if (typeof strategy === 'string') {
       return await this.confirmTransactionUsingLegacyTimeoutStrategy({
@@ -4633,10 +4645,11 @@ export class Connection
   }
 
   /**
-   * Fetch the current status of a signature
+   * Fetch the current status of a transaction signature, or of a v2
+   * transaction ID
    */
   async getSignatureStatus(
-    signature: TransactionSignature,
+    signature: TransactionSignature | TransactionId,
     config?: SignatureStatusConfig,
   ): Promise<RpcResponseAndContext<SignatureStatus | null>> {
     const {context, value: values} = await this.getSignatureStatuses(
@@ -4649,10 +4662,11 @@ export class Connection
   }
 
   /**
-   * Fetch the current statuses of a batch of signatures
+   * Fetch the current statuses of a batch of transaction signatures and v2
+   * transaction IDs
    */
   async getSignatureStatuses(
-    signatures: Array<TransactionSignature>,
+    signatures: Array<TransactionSignature | TransactionId>,
     config?: SignatureStatusConfig,
   ): Promise<RpcResponseAndContext<Array<SignatureStatus | null>>> {
     try {
@@ -5536,7 +5550,7 @@ export class Connection
    * instructions parsed by the RPC where a parser is available.
    */
   async getTransaction(
-    signature: string,
+    signature: TransactionSignature | TransactionId,
     rawConfig: GetTransactionWithEncodingConfig & {encoding: 'jsonParsed'},
   ): Promise<ParsedTransactionWithMeta | null>;
 
@@ -5545,7 +5559,7 @@ export class Connection
    * base64-encoded wire transaction.
    */
   async getTransaction(
-    signature: string,
+    signature: TransactionSignature | TransactionId,
     rawConfig: GetTransactionWithEncodingConfig & {encoding: 'base64'},
   ): Promise<Base64TransactionResponse | null>;
 
@@ -5557,7 +5571,7 @@ export class Connection
    * `maxSupportedTransactionVersion` property.
    */
   async getTransaction(
-    signature: string,
+    signature: TransactionSignature | TransactionId,
     rawConfig?: GetTransactionConfig & {encoding?: 'json'},
   ): Promise<TransactionResponse | null>;
 
@@ -5566,7 +5580,7 @@ export class Connection
    */
 
   async getTransaction(
-    signature: string,
+    signature: TransactionSignature | TransactionId,
     rawConfig: GetTransactionWithEncodingConfig & {encoding?: 'json'},
   ): Promise<VersionedTransactionResponse | null>;
 
@@ -5575,7 +5589,7 @@ export class Connection
    * of the response depends on the `encoding` of the config.
    */
   async getTransaction(
-    signature: string,
+    signature: TransactionSignature | TransactionId,
     rawConfig?: GetTransactionWithEncodingConfig,
   ): Promise<
     | VersionedTransactionResponse
@@ -5585,7 +5599,7 @@ export class Connection
   >;
 
   async getTransaction(
-    signature: string,
+    signature: TransactionSignature | TransactionId,
     rawConfig?: GetTransactionWithEncodingConfig,
   ): Promise<
     | VersionedTransactionResponse
@@ -5632,7 +5646,7 @@ export class Connection
    * `encoding: 'jsonParsed'`.
    */
   async getParsedTransaction(
-    signature: TransactionSignature,
+    signature: TransactionSignature | TransactionId,
     commitmentOrConfig?: GetVersionedTransactionConfig | Finality,
   ): Promise<ParsedTransactionWithMeta | null> {
     const config =
@@ -5652,7 +5666,7 @@ export class Connection
    * `encoding: 'jsonParsed'`.
    */
   async getParsedTransactions(
-    signatures: TransactionSignature[],
+    signatures: Array<TransactionSignature | TransactionId>,
     commitmentOrConfig?: GetVersionedTransactionConfig | Finality,
   ): Promise<(ParsedTransactionWithMeta | null)[]> {
     const config =
@@ -5670,7 +5684,7 @@ export class Connection
    * their instructions parsed by the RPC where a parser is available.
    */
   async getTransactions(
-    signatures: TransactionSignature[],
+    signatures: Array<TransactionSignature | TransactionId>,
     commitmentOrConfig: GetTransactionWithEncodingConfig & {
       encoding: 'jsonParsed';
     },
@@ -5681,7 +5695,7 @@ export class Connection
    * base64-encoded wire transactions.
    */
   async getTransactions(
-    signatures: TransactionSignature[],
+    signatures: Array<TransactionSignature | TransactionId>,
     commitmentOrConfig: GetTransactionWithEncodingConfig & {encoding: 'base64'},
   ): Promise<(Base64TransactionResponse | null)[]>;
 
@@ -5693,7 +5707,7 @@ export class Connection
    * `maxSupportedTransactionVersion` property.
    */
   async getTransactions(
-    signatures: TransactionSignature[],
+    signatures: Array<TransactionSignature | TransactionId>,
     commitmentOrConfig?:
       | (GetTransactionConfig & {encoding?: 'json'})
       | Finality,
@@ -5704,7 +5718,7 @@ export class Connection
    */
 
   async getTransactions(
-    signatures: TransactionSignature[],
+    signatures: Array<TransactionSignature | TransactionId>,
     commitmentOrConfig:
       | (GetTransactionWithEncodingConfig & {encoding?: 'json'})
       | Finality,
@@ -5715,7 +5729,7 @@ export class Connection
    * shape of each response depends on the `encoding` of the config.
    */
   async getTransactions(
-    signatures: TransactionSignature[],
+    signatures: Array<TransactionSignature | TransactionId>,
     commitmentOrConfig?: GetTransactionWithEncodingConfig | Finality,
   ): Promise<
     (
@@ -5727,7 +5741,7 @@ export class Connection
   >;
 
   async getTransactions(
-    signatures: TransactionSignature[],
+    signatures: Array<TransactionSignature | TransactionId>,
     commitmentOrConfig?: GetTransactionWithEncodingConfig | Finality,
   ): Promise<
     (
@@ -5998,8 +6012,15 @@ export class Connection
   ): Promise<Array<ConfirmedSignatureInfo>> {
     const rpcFinality = this._resolveSupportedFinality(commitment);
 
-    if (options?.before != null) assertIsSignature(options.before);
-    if (options?.until != null) assertIsSignature(options.until);
+    if (
+      options?.before != null &&
+      !isSignatureOrTransactionId(options.before)
+    ) {
+      assertIsSignature(options.before);
+    }
+    if (options?.until != null && !isSignatureOrTransactionId(options.until)) {
+      assertIsSignature(options.until);
+    }
 
     const rpcConfig = {
       ...(options?.before != null ? {before: options.before} : null),
@@ -6747,11 +6768,14 @@ export class Connection
   /**
    * Send a transaction that has already been signed and serialized into the
    * wire format
+   *
+   * @return The transaction's signature, or its {@link TransactionId} if it is
+   *   a v2 transaction, as returned by the RPC
    */
   async sendRawTransaction(
     rawTransaction: Uint8Array | Array<number>,
     options?: SendOptions,
-  ): Promise<TransactionSignature> {
+  ): Promise<TransactionSignature | TransactionId> {
     const encodedTransaction = encodeBase64WireData(
       toUint8ArrayView(rawTransaction),
     );
@@ -6761,11 +6785,14 @@ export class Connection
   /**
    * Send a transaction that has already been signed, serialized into the
    * wire format, and encoded as a base64 string
+   *
+   * @return The transaction's signature, or its {@link TransactionId} if it is
+   *   a v2 transaction, as returned by the RPC
    */
   async sendEncodedTransaction(
     encodedTransaction: string,
     options?: SendOptions,
-  ): Promise<TransactionSignature> {
+  ): Promise<TransactionSignature | TransactionId> {
     const skipPreflight = options && options.skipPreflight;
     const preflightCommitment =
       skipPreflight === true
@@ -7153,13 +7180,14 @@ export class Connection
   /**
    * Register a callback to be invoked upon signature updates
    *
-   * @param signature Transaction signature string in base 58
+   * @param signature Transaction signature string in base 58, or the
+   *   {@link TransactionId} of a v2 transaction
    * @param callback Function to invoke on signature notifications
    * @param commitment Specify the commitment level signature must reach before notification
    * @return subscription id
    */
   onSignature(
-    signature: TransactionSignature,
+    signature: TransactionSignature | TransactionId,
     callback: SignatureResultCallback,
     commitment?: Commitment,
   ): ClientSubscriptionId {
@@ -7191,26 +7219,27 @@ export class Connection
    * Register a callback to be invoked when a transaction is
    * received and/or processed.
    *
-   * @param signature Transaction signature string in base 58
+   * @param signature Transaction signature string in base 58, or the
+   *   {@link TransactionId} of a v2 transaction
    * @param callback Function to invoke on signature notifications
    * @param options Enable received notifications and set the commitment
    *   level that signature must reach before notification
    * @return subscription id
    */
   onSignatureWithOptions(
-    signature: TransactionSignature,
+    signature: TransactionSignature | TransactionId,
     callback: SignatureResultCallback,
     options?: SignatureSubscriptionStatusOptions,
   ): ClientSubscriptionId;
 
   onSignatureWithOptions(
-    signature: TransactionSignature,
+    signature: TransactionSignature | TransactionId,
     callback: SignatureSubscriptionCallback,
     options: SignatureSubscriptionReceivedOptions,
   ): ClientSubscriptionId;
 
   onSignatureWithOptions(
-    signature: TransactionSignature,
+    signature: TransactionSignature | TransactionId,
     callback: AnySignatureSubscriptionCallback,
     options?: SignatureSubscriptionOptions,
   ): ClientSubscriptionId {

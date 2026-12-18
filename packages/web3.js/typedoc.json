@@ -12,7 +12,7 @@
       "MicroLamports": "https://www.solanakit.com/api/type-aliases/MicroLamports"
     },
     "@solana/transactions": {
-      "TransactionId": "https://www.solanakit.com/api/type-aliases/TransactionId"
+      "TransactionId": "https://www.solanakit.com/api/type-aliases/GetSignaturesForAddressApi"
     }
   },
   "intentionallyNotExported": [
