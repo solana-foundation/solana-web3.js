@@ -66,6 +66,7 @@ import {
   SendTransactionError,
   SystemInstruction,
   SYSVAR_SLOT_HASHES_PUBKEY,
+  type ParsedInnerInstruction,
   type SimulateTransactionAccountsEncoding,
   type SimulateTransactionConfig,
 } from '../src';
@@ -10495,6 +10496,126 @@ describe('Connection', function () {
         invariant(account != null);
         // @ts-expect-error The account data may be parsed, which is not a tuple.
         expect(account.data[0]).to.eq(accountData);
+      });
+
+      it('returns compiled inner instructions with json inner instruction encoding', async () => {
+        await mockRpcResponse({
+          method: 'simulateTransaction',
+          params: [
+            Buffer.from(versionedTx.serialize()).toString('base64'),
+            {
+              commitment: 'confirmed',
+              encoding: 'base64',
+              innerInstructions: true,
+              innerInstructionsEncoding: 'json',
+            },
+          ],
+          value: {
+            err: null,
+            logs: null,
+            innerInstructions: [
+              {
+                index: 0,
+                instructions: [
+                  {
+                    accounts: [0, 1],
+                    data: '3Bxs4h24hBtQy9rw',
+                    programIdIndex: 2,
+                    stackHeight: 2,
+                  },
+                ],
+              },
+            ],
+          },
+          withContext: true,
+        });
+
+        const response = await connection.simulateTransaction(versionedTx, {
+          innerInstructions: true,
+          innerInstructionsEncoding: 'json',
+        });
+
+        expect(response.value.innerInstructions).to.eql([
+          {
+            index: 0,
+            instructions: [
+              {
+                accounts: [0, 1],
+                data: '3Bxs4h24hBtQy9rw',
+                programIdIndex: 2,
+                stackHeight: 2,
+              },
+            ],
+          },
+        ]);
+      });
+
+      it('forwards json inner instruction encoding alongside jsonParsed account encoding', async () => {
+        const addresses = [payer.toBase58()];
+        await mockRpcResponse({
+          method: 'simulateTransaction',
+          params: [
+            Buffer.from(versionedTx.serialize()).toString('base64'),
+            {
+              encoding: 'base64',
+              accounts: {encoding: 'jsonParsed', addresses},
+              commitment: 'confirmed',
+              innerInstructions: true,
+              innerInstructionsEncoding: 'json',
+            },
+          ],
+          value: {
+            err: null,
+            accounts: [
+              {
+                data: [accountData, 'base64'],
+                executable: false,
+                lamports: 5000,
+                owner: SystemProgram.programId.toBase58(),
+                rentEpoch: 20,
+                space: 8,
+              },
+            ],
+            innerInstructions: [
+              {
+                index: 0,
+                instructions: [
+                  {accounts: [0], data: '', programIdIndex: 1, stackHeight: 2},
+                ],
+              },
+            ],
+            logs: [],
+          },
+          withContext: true,
+        });
+
+        const response = await connection.simulateTransaction(versionedTx, {
+          accounts: {encoding: 'jsonParsed', addresses},
+          innerInstructions: true,
+          innerInstructionsEncoding: 'json',
+        });
+
+        // @ts-expect-error The inner instructions may be compiled.
+        const innerInstructions: ParsedInnerInstruction[] | null | undefined =
+          response.value.innerInstructions;
+        expect(innerInstructions).to.eql([
+          {
+            index: 0,
+            instructions: [
+              {accounts: [0], data: '', programIdIndex: 1, stackHeight: 2},
+            ],
+          },
+        ]);
+        expect(response.value.accounts).to.eql([
+          {
+            data: [accountData, 'base64'],
+            executable: false,
+            lamports: 5000n,
+            owner: SystemProgram.programId.toBase58(),
+            rentEpoch: 20n,
+            space: 8n,
+          },
+        ]);
       });
     });
   }
