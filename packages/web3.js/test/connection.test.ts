@@ -327,6 +327,35 @@ describe('Connection', function () {
       expect(response.value).to.deep.equal([]);
     });
 
+    it('should bind jsonParsed token accounts by delegate to a minimum context slot', async () => {
+      // Arrange
+      const delegate = (await Keypair.generate()).publicKey;
+      await mockRpcResponse({
+        method: 'getTokenAccountsByDelegate',
+        params: [
+          delegate.toBase58(),
+          {programId: TOKEN_PROGRAM_ID.toBase58()},
+          {
+            commitment: 'confirmed',
+            encoding: 'jsonParsed',
+            minContextSlot: 123,
+          },
+        ],
+        value: [],
+        withContext: true,
+      });
+
+      // Act
+      const response = await connection.getTokenAccountsByDelegate(
+        delegate,
+        {programId: TOKEN_PROGRAM_ID},
+        {commitment: 'confirmed', encoding: 'jsonParsed', minContextSlot: 123n},
+      );
+
+      // Assert
+      expect(response.value).to.deep.equal([]);
+    });
+
     it('falls back to `confirmed` as the default commitment for RPC requests when the Connection has no commitment', async () => {
       const connection = new Connection(url);
       const account = await Keypair.generate();
@@ -1674,6 +1703,80 @@ describe('Connection', function () {
       expect(tokenAccounts.value).to.eql([]);
     }
   });
+
+  it.each(['getTokenAccountsByDelegate', 'getTokenAccountsByOwner'] as const)(
+    '%s with jsonParsed encoding',
+    async method => {
+      if (mockServer) {
+        const address = (await Keypair.generate()).publicKey;
+        const tokenAccount = (await Keypair.generate()).publicKey;
+        const parsed = {
+          info: {
+            [method === 'getTokenAccountsByDelegate' ? 'delegate' : 'owner']:
+              address.toBase58(),
+            delegatedAmount: {
+              amount: '100',
+              decimals: 2,
+              uiAmount: 1,
+              uiAmountString: '1',
+            },
+            isNative: false,
+            state: 'initialized',
+          },
+          type: 'account',
+        };
+
+        await mockRpcResponse({
+          method,
+          params: [
+            address.toBase58(),
+            {programId: TOKEN_PROGRAM_ID.toBase58()},
+            {commitment: 'confirmed', encoding: 'jsonParsed'},
+          ],
+          value: [
+            {
+              pubkey: tokenAccount.toBase58(),
+              account: {
+                executable: false,
+                owner: TOKEN_PROGRAM_ID.toBase58(),
+                lamports: 2039280,
+                data: {parsed, program: 'spl-token', space: 165},
+                rentEpoch: 4,
+                space: 165,
+              },
+            },
+          ],
+          withContext: true,
+        });
+
+        const tokenAccounts = await connection[method](
+          address,
+          {programId: TOKEN_PROGRAM_ID},
+          {commitment: 'confirmed', encoding: 'jsonParsed'},
+        );
+
+        expect(tokenAccounts.context.slot).to.eq(11n);
+        expect(tokenAccounts.value).to.have.length(1);
+        const [{pubkey, account}] = tokenAccounts.value;
+        expect(pubkey).to.eql(tokenAccount);
+        expect(account.owner).to.eql(TOKEN_PROGRAM_ID);
+        expect(account.lamports).to.eq(2039280n);
+        expect(account.space).to.eq(165n);
+        expect(account.data.program).to.eq('spl-token');
+        expect(account.data.parsed).to.deep.equal(parsed);
+        expect(account.data.space).to.eq(165n);
+      } else {
+        const tokenAccounts = await connection[method](
+          getUniqueAddress(),
+          {programId: TOKEN_PROGRAM_ID},
+          {commitment: 'confirmed', encoding: 'jsonParsed'},
+        );
+
+        expect(typeof tokenAccounts.context.slot).to.eq('bigint');
+        expect(tokenAccounts.value).to.eql([]);
+      }
+    },
+  );
 
   it('get balance', async () => {
     const account = await Keypair.generate();
@@ -10956,22 +11059,21 @@ describe('Connection', function () {
       });
 
       it('logs notification', async () => {
-        let subscriptionId: number | undefined;
         const owner = await Keypair.generate();
+        const {promise: logPromise, resolve} =
+          Promise.withResolvers<[Logs, Context]>();
+        const subscriptionId = connection.onLogs(
+          owner.publicKey,
+          (logs, ctx) => {
+            if (!logs.err) {
+              resolve([logs, ctx]);
+            }
+          },
+          'processed',
+        );
         try {
-          const logPromise = new Promise<[Logs, Context]>(resolve => {
-            subscriptionId = connection.onLogs(
-              owner.publicKey,
-              (logs, ctx) => {
-                if (!logs.err) {
-                  resolve([logs, ctx]);
-                }
-              },
-              'processed',
-            );
-          });
-
-          // Execute a transaction so that we can pickup its logs.
+          // The airdrop can land before the validator registers the listener.
+          await connection.awaitSubscriptionReady(subscriptionId);
           await connection.requestAirdrop(owner.publicKey, LAMPORTS_PER_SOL);
 
           const [logsRes, ctx] = await logPromise;
@@ -10984,9 +11086,7 @@ describe('Connection', function () {
             'Program 11111111111111111111111111111111 success',
           );
         } finally {
-          if (subscriptionId != null) {
-            await connection.removeOnLogsListener(subscriptionId);
-          }
+          await connection.removeOnLogsListener(subscriptionId);
         }
       });
     });

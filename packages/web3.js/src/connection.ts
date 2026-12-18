@@ -2718,10 +2718,8 @@ export type GetMultipleAccountsConfig = {
   dataSlice?: DataSlice;
 };
 
-/**
- * Configuration object for `getTokenAccountsByOwner`
- */
-export type GetTokenAccountsByOwnerConfig = {
+/** @inline */
+type TokenAccountsConfig = {
   /** Optional commitment level */
   commitment?: Commitment;
   /** Optional encoding for account data (default base64) */
@@ -2731,6 +2729,11 @@ export type GetTokenAccountsByOwnerConfig = {
   /** The minimum slot that the request can be evaluated at */
   minContextSlot?: number | bigint;
 };
+
+/**
+ * Configuration object for `getTokenAccountsByOwner`
+ */
+export type GetTokenAccountsByOwnerConfig = TokenAccountsConfig;
 
 /**
  * Configuration object for `getParsedTokenAccountsByOwner`
@@ -2742,19 +2745,35 @@ export type GetParsedTokenAccountsByOwnerConfig = {
   minContextSlot?: number | bigint;
 };
 
-/**
- * Configuration object for `getTokenAccountsByDelegate`
- */
-export type GetTokenAccountsByDelegateConfig = {
-  /** Optional commitment level */
-  commitment?: Commitment;
-  /** Optional encoding for account data (default base64) */
-  encoding?: 'base64';
-  /** Optional data slice to limit the returned account data */
-  dataSlice?: DataSlice;
-  /** The minimum slot that the request can be evaluated at */
-  minContextSlot?: number | bigint;
+/** Configuration object for `getTokenAccountsByDelegate` */
+export type GetTokenAccountsByDelegateConfig = TokenAccountsConfig;
+
+/** @inline */
+type JsonParsedTokenAccountsConfig = GetParsedTokenAccountsByOwnerConfig & {
+  /** Return account data parsed by the RPC as {@link ParsedAccountData} */
+  encoding: 'jsonParsed';
+  /** Data slicing is not supported with `jsonParsed` */
+  dataSlice?: never;
 };
+
+/** @inline */
+type TokenAccountsWithEncodingConfig =
+  | TokenAccountsConfig
+  | JsonParsedTokenAccountsConfig;
+
+/** Configuration for `getTokenAccountsByOwner` including parsed account data. */
+export type GetTokenAccountsByOwnerWithEncodingConfig =
+  TokenAccountsWithEncodingConfig;
+
+/** Configuration for `getTokenAccountsByDelegate` including parsed account data. */
+export type GetTokenAccountsByDelegateWithEncodingConfig =
+  TokenAccountsWithEncodingConfig;
+
+/** @inline */
+type ParsedTokenAccountsResponse = Array<{
+  pubkey: PublicKey;
+  account: AccountInfoWithSpace<ParsedAccountData>;
+}>;
 
 /**
  * Configuration object for `getTransactionCount`
@@ -3337,59 +3356,115 @@ export class Connection
   }
 
   /**
+   * Fetch all the token accounts owned by the specified account, with
+   * their data parsed by the RPC
+   */
+  async getTokenAccountsByOwner(
+    ownerAddress: PublicKey,
+    filter: TokenAccountsFilter,
+    commitmentOrConfig: JsonParsedTokenAccountsConfig,
+  ): Promise<RpcResponseAndContext<ParsedTokenAccountsResponse>>;
+
+  /**
    * Fetch all the token accounts owned by the specified account
-   *
-   * @return {Promise<RpcResponseAndContext<GetProgramAccountsResponse>}
    */
   async getTokenAccountsByOwner(
     ownerAddress: PublicKey,
     filter: TokenAccountsFilter,
     commitmentOrConfig?: Commitment | GetTokenAccountsByOwnerConfig,
-  ): Promise<RpcResponseAndContext<GetProgramAccountsResponse>> {
-    const {commitment, config} =
-      extractCommitmentFromConfig(commitmentOrConfig);
-    const typedFilter = getTokenAccountsRpcFilter(filter);
-    const rpcCommitment = this._resolveCommitment(commitment);
-    const minContextSlot = coerceOptionalNumericToBigInt(
-      config?.minContextSlot,
-      'minContextSlot',
+  ): Promise<RpcResponseAndContext<GetProgramAccountsResponse>>;
+
+  /**
+   * Fetch all the token accounts owned by the specified account. The
+   * shape of the account data depends on the `encoding` of the config.
+   */
+  async getTokenAccountsByOwner(
+    ownerAddress: PublicKey,
+    filter: TokenAccountsFilter,
+    commitmentOrConfig?: Commitment | GetTokenAccountsByOwnerWithEncodingConfig,
+  ): Promise<
+    RpcResponseAndContext<
+      GetProgramAccountsResponse | ParsedTokenAccountsResponse
+    >
+  >;
+
+  async getTokenAccountsByOwner(
+    ownerAddress: PublicKey,
+    filter: TokenAccountsFilter,
+    commitmentOrConfig?: Commitment | GetTokenAccountsByOwnerWithEncodingConfig,
+  ): Promise<
+    RpcResponseAndContext<
+      GetProgramAccountsResponse | ParsedTokenAccountsResponse
+    >
+  > {
+    return await this.getTokenAccounts(
+      'getTokenAccountsByOwner',
+      ownerAddress,
+      filter,
+      commitmentOrConfig,
     );
-
-    try {
-      const response = await this._typedRpc
-        .getTokenAccountsByOwner(ownerAddress.toBase58(), typedFilter, {
-          commitment: rpcCommitment,
-          dataSlice: config?.dataSlice,
-          encoding: 'base64',
-          minContextSlot,
-        })
-        .send();
-
-      return {
-        context: response.context,
-        value: mapKeyedBase64AccountInfos(
-          response.value,
-          'Expected token account rentEpoch',
-        ),
-      };
-    } catch (error) {
-      throwSolanaRpcErrorIfNeeded(
-        error,
-        `failed to get token accounts owned by account ${ownerAddress.toBase58()}`,
-      );
-    }
   }
 
   /**
+   * Fetch all the token accounts delegated to the specified account, with
+   * their data parsed by the RPC
+   */
+  async getTokenAccountsByDelegate(
+    delegateAddress: PublicKey,
+    filter: TokenAccountsFilter,
+    commitmentOrConfig: JsonParsedTokenAccountsConfig,
+  ): Promise<RpcResponseAndContext<ParsedTokenAccountsResponse>>;
+
+  /**
    * Fetch all the token accounts delegated to the specified account
-   *
-   * @return {Promise<RpcResponseAndContext<GetProgramAccountsResponse>}
    */
   async getTokenAccountsByDelegate(
     delegateAddress: PublicKey,
     filter: TokenAccountsFilter,
     commitmentOrConfig?: Commitment | GetTokenAccountsByDelegateConfig,
-  ): Promise<RpcResponseAndContext<GetProgramAccountsResponse>> {
+  ): Promise<RpcResponseAndContext<GetProgramAccountsResponse>>;
+
+  /**
+   * Fetch all the token accounts delegated to the specified account. The
+   * shape of the account data depends on the `encoding` of the config.
+   */
+  async getTokenAccountsByDelegate(
+    delegateAddress: PublicKey,
+    filter: TokenAccountsFilter,
+    commitmentOrConfig?:
+      | Commitment
+      | GetTokenAccountsByDelegateWithEncodingConfig,
+  ): Promise<
+    RpcResponseAndContext<
+      GetProgramAccountsResponse | ParsedTokenAccountsResponse
+    >
+  >;
+
+  async getTokenAccountsByDelegate(
+    delegateAddress: PublicKey,
+    filter: TokenAccountsFilter,
+    commitmentOrConfig?:
+      | Commitment
+      | GetTokenAccountsByDelegateWithEncodingConfig,
+  ): Promise<
+    RpcResponseAndContext<
+      GetProgramAccountsResponse | ParsedTokenAccountsResponse
+    >
+  > {
+    return await this.getTokenAccounts(
+      'getTokenAccountsByDelegate',
+      delegateAddress,
+      filter,
+      commitmentOrConfig,
+    );
+  }
+
+  private async getTokenAccounts(
+    method: 'getTokenAccountsByOwner' | 'getTokenAccountsByDelegate',
+    address: PublicKey,
+    filter: TokenAccountsFilter,
+    commitmentOrConfig?: Commitment | TokenAccountsWithEncodingConfig,
+  ) {
     const {commitment, config} =
       extractCommitmentFromConfig(commitmentOrConfig);
     const typedFilter = getTokenAccountsRpcFilter(filter);
@@ -3399,27 +3474,50 @@ export class Connection
       'minContextSlot',
     );
 
+    const rentEpochError =
+      method === 'getTokenAccountsByOwner'
+        ? 'Expected token account rentEpoch'
+        : 'Expected delegated token account rentEpoch';
+
     try {
-      const response = await this._typedRpc
-        .getTokenAccountsByDelegate(delegateAddress.toBase58(), typedFilter, {
+      if (config?.encoding === 'jsonParsed') {
+        const response = await this._typedRpc[method](
+          address.toBase58(),
+          typedFilter,
+          {
+            commitment: rpcCommitment,
+            encoding: 'jsonParsed',
+            minContextSlot,
+          },
+        ).send();
+
+        return {
+          context: response.context,
+          value: mapKeyedParsedAccountInfos(response.value, rentEpochError),
+        };
+      }
+
+      const response = await this._typedRpc[method](
+        address.toBase58(),
+        typedFilter,
+        {
           commitment: rpcCommitment,
           dataSlice: config?.dataSlice,
           encoding: 'base64',
           minContextSlot,
-        })
-        .send();
+        },
+      ).send();
 
       return {
         context: response.context,
-        value: mapKeyedBase64AccountInfos(
-          response.value,
-          'Expected delegated token account rentEpoch',
-        ),
+        value: mapKeyedBase64AccountInfos(response.value, rentEpochError),
       };
     } catch (error) {
+      const relation =
+        method === 'getTokenAccountsByOwner' ? 'owned by' : 'delegated to';
       throwSolanaRpcErrorIfNeeded(
         error,
-        `failed to get token accounts delegated to account ${delegateAddress.toBase58()}`,
+        `failed to get token accounts ${relation} account ${address.toBase58()}`,
       );
     }
   }
@@ -3427,51 +3525,22 @@ export class Connection
   /**
    * Fetch parsed token accounts owned by the specified account
    *
-   * @return {Promise<RpcResponseAndContext<Array<{pubkey: PublicKey, account: AccountInfo<ParsedAccountData>}>>>}
+   * @deprecated Instead, call {@link getTokenAccountsByOwner} with
+   * `encoding: 'jsonParsed'`.
    */
   async getParsedTokenAccountsByOwner(
     ownerAddress: PublicKey,
     filter: TokenAccountsFilter,
     commitmentOrConfig?: Commitment | GetParsedTokenAccountsByOwnerConfig,
-  ): Promise<
-    RpcResponseAndContext<
-      Array<{
-        pubkey: PublicKey;
-        account: AccountInfoWithSpace<ParsedAccountData>;
-      }>
-    >
-  > {
-    const {commitment, config} =
-      extractCommitmentFromConfig(commitmentOrConfig);
-    const typedFilter = getTokenAccountsRpcFilter(filter);
-    const rpcCommitment = this._resolveCommitment(commitment);
-    const minContextSlot = coerceOptionalNumericToBigInt(
-      config?.minContextSlot,
-      'minContextSlot',
-    );
-
-    try {
-      const response = await this._typedRpc
-        .getTokenAccountsByOwner(ownerAddress.toBase58(), typedFilter, {
-          commitment: rpcCommitment,
-          encoding: 'jsonParsed',
-          minContextSlot,
-        })
-        .send();
-
-      return {
-        context: response.context,
-        value: mapKeyedParsedAccountInfos(
-          response.value,
-          'Expected token account rentEpoch',
-        ),
-      };
-    } catch (error) {
-      throwSolanaRpcErrorIfNeeded(
-        error,
-        `failed to get token accounts owned by account ${ownerAddress.toBase58()}`,
-      );
-    }
+  ): Promise<RpcResponseAndContext<ParsedTokenAccountsResponse>> {
+    const config =
+      typeof commitmentOrConfig === 'string'
+        ? {commitment: commitmentOrConfig}
+        : commitmentOrConfig;
+    return await this.getTokenAccountsByOwner(ownerAddress, filter, {
+      ...config,
+      encoding: 'jsonParsed',
+    });
   }
 
   /**
