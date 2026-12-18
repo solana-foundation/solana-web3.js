@@ -857,6 +857,8 @@ export type GetBlockWithEncodingConfig = GetVersionedBlockConfig & {
 export type GetStakeMinimumDelegationConfig = {
   /** The level of commitment desired */
   commitment?: Commitment;
+  /** The minimum slot that the request can be evaluated at */
+  minContextSlot?: number | bigint;
 };
 
 /**
@@ -929,6 +931,8 @@ export type GetFeeForMessageConfig = {
 export type RequestAirdropConfig = {
   /** The level of commitment desired */
   commitment?: Commitment;
+  /** The blockhash the airdrop transaction uses, instead of the node's latest confirmed blockhash */
+  recentBlockhash?: Blockhash;
 };
 
 /**
@@ -2794,6 +2798,8 @@ export type GetTransactionCountConfig = {
 export type GetBlocksConfig = {
   /** Optional finality level */
   commitment?: Finality;
+  /** The minimum slot that the request can be evaluated at */
+  minContextSlot?: number | bigint;
 };
 
 /**
@@ -5845,9 +5851,18 @@ export class Connection
       rawCommitmentOrConfig = endSlotOrCommitmentOrConfig ?? commitmentOrConfig;
     }
 
-    const {commitment} = extractCommitmentFromConfig(rawCommitmentOrConfig);
+    const {commitment, config} = extractCommitmentFromConfig(
+      rawCommitmentOrConfig,
+    );
     const rpcFinality = this._resolveSupportedFinality(commitment);
-    const rpcConfig = {commitment: rpcFinality};
+    const minContextSlot = coerceOptionalNumericToBigInt(
+      config?.minContextSlot,
+      'minContextSlot',
+    );
+    const rpcConfig = {
+      commitment: rpcFinality,
+      ...(minContextSlot != null ? {minContextSlot} : null),
+    };
     const getBlocks = this._typedRpc.getBlocks as TypedRpcRequestMethod<
       [startSlot: Slot, endSlot?: Slot, config?: TypedBlocksRequestConfig],
       GetBlocksResult
@@ -5880,9 +5895,17 @@ export class Connection
     limit: number,
     commitmentOrConfig?: Finality | GetBlocksConfig,
   ): Promise<GetBlocksWithLimitResult> {
-    const {commitment} = extractCommitmentFromConfig(commitmentOrConfig);
+    const {commitment, config} =
+      extractCommitmentFromConfig(commitmentOrConfig);
     const rpcFinality = this._resolveSupportedFinality(commitment);
-    const rpcConfig = {commitment: rpcFinality};
+    const minContextSlot = coerceOptionalNumericToBigInt(
+      config?.minContextSlot,
+      'minContextSlot',
+    );
+    const rpcConfig = {
+      commitment: rpcFinality,
+      ...(minContextSlot != null ? {minContextSlot} : null),
+    };
     const rpcStartSlot = coerceNumericToBigInt(startSlot, 'startSlot');
     const getBlocksWithLimit = this._typedRpc
       .getBlocksWithLimit as TypedRpcRequestMethod<
@@ -6343,12 +6366,14 @@ export class Connection
     lamports: number,
     commitmentOrConfig?: Commitment | RequestAirdropConfig,
   ): Promise<TransactionSignature> {
-    const {commitment} = extractCommitmentFromConfig(commitmentOrConfig);
+    const {commitment, config} =
+      extractCommitmentFromConfig(commitmentOrConfig);
     const rpcCommitment = this._resolveCommitment(commitment);
+    const recentBlockhash = config?.recentBlockhash;
 
     try {
       return await (
-        rpcCommitment == null
+        rpcCommitment == null && recentBlockhash == null
           ? this._typedRpc.requestAirdrop(
               to.toBase58(),
               rpcLamports(coerceNumericToBigInt(lamports, 'lamports')),
@@ -6357,7 +6382,8 @@ export class Connection
               to.toBase58(),
               rpcLamports(coerceNumericToBigInt(lamports, 'lamports')),
               {
-                commitment: rpcCommitment,
+                ...(rpcCommitment != null ? {commitment: rpcCommitment} : null),
+                ...(recentBlockhash != null ? {recentBlockhash} : null),
               },
             )
       ).send();
@@ -6436,10 +6462,15 @@ export class Connection
   ): Promise<
     ReturnType<GetStakeMinimumDelegationApi['getStakeMinimumDelegation']>
   > {
+    const minContextSlot = coerceOptionalNumericToBigInt(
+      config?.minContextSlot,
+      'minContextSlot',
+    );
     try {
       return await this._typedRpc
         .getStakeMinimumDelegation({
           commitment: this._resolveCommitment(config?.commitment),
+          ...(minContextSlot != null ? {minContextSlot} : null),
         })
         .send();
     } catch (error) {
