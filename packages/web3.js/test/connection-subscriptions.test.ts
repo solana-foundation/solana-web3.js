@@ -1005,6 +1005,47 @@ describe('Subscriptions', () => {
   describe('block notification payload mapping', () => {
     const serverSubscriptionId = 0;
 
+    it('passes numRewardPartitions through on block notifications', async () => {
+      const callback = vi.fn();
+      mockImplementationForArgs(
+        stubbedHarness.requestSubscription,
+        [
+          createSubscriptionSpec('blockSubscribe', [
+            {mentionsAccountOrProgram: PublicKey.default.toBase58()},
+            {commitment: 'confirmed', transactionDetails: 'none'},
+          ]),
+        ],
+        () => Promise.resolve(serverSubscriptionId),
+      );
+
+      connection.onBlock(PublicKey.default, callback, {
+        transactionDetails: 'none',
+      });
+      await new Promise<void>(resolve => setImmediate(resolve));
+
+      emitHarnessEvent(stubbedHarness, 'blockNotification', {
+        subscription: serverSubscriptionId,
+        result: {
+          context: {slot: 9n},
+          value: {
+            block: {
+              blockHeight: 7,
+              blockTime: 1614281964,
+              blockhash: '49d2UbduiZWjtR3Wvfv2t2QxmXvtZNWSPFRZxEDYAvQN',
+              numRewardPartitions: 3n,
+              parentSlot: 6,
+              previousBlockhash: 'mDd5yMLfuroS1JVZMHo2VZLTgKXXNBXrzPR5UkzFD4X',
+            },
+            err: null,
+            slot: 7n,
+          },
+        },
+      });
+
+      expect(callback).toHaveBeenCalledOnce();
+      expect(callback.mock.calls[0][0].block.numRewardPartitions).to.eq(3n);
+    });
+
     it('maps jsonParsed full block notifications into parsed transaction payloads', async () => {
       let acknowledgeSubscription = (_serverSubscriptionId: number): void => {
         expect.fail(
