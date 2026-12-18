@@ -549,6 +549,22 @@ describe('Connection', function () {
       },
       signatures: [signature],
     };
+    const parsedTransaction = {
+      message: {
+        accountKeys: [
+          {
+            pubkey: PublicKey.default.toBase58(),
+            signer: true,
+            source: 'transaction',
+            writable: true,
+          },
+        ],
+        header: transaction.message.header,
+        instructions: [],
+        recentBlockhash: SAMPLE_BLOCKHASH,
+      },
+      signatures: [signature],
+    };
 
     function createConnection(result: unknown) {
       return new Connection(url, {
@@ -649,23 +665,6 @@ describe('Connection', function () {
     });
 
     describe('costUnits', () => {
-      const parsedTransaction = {
-        message: {
-          accountKeys: [
-            {
-              pubkey: PublicKey.default.toBase58(),
-              signer: true,
-              source: 'transaction',
-              writable: true,
-            },
-          ],
-          header: transaction.message.header,
-          instructions: [],
-          recentBlockhash: SAMPLE_BLOCKHASH,
-        },
-        signatures: [signature],
-      };
-
       function createBlockResult(transactionResult: object) {
         return {
           blockHeight: 100,
@@ -765,6 +764,79 @@ describe('Connection', function () {
           expect(meta).to.not.have.property('costUnits');
         });
       }
+    });
+
+    describe('optional response fields', () => {
+      const transactionsByEncoding = {
+        base64: ['AQID', 'base64'],
+        json: transaction,
+        jsonParsed: parsedTransaction,
+      };
+      const blockResult = {
+        blockHeight: 100,
+        blockTime: 1_700_000_000,
+        blockhash: SAMPLE_BLOCKHASH,
+        numRewardPartitions: 3,
+        parentSlot: 99,
+        previousBlockhash: SAMPLE_BLOCKHASH,
+        rewards: [],
+        signatures: [],
+        transactions: [],
+      };
+
+      for (const encoding of ['json', 'jsonParsed', 'base64'] as const) {
+        const transactionResult = {
+          blockTime: 1_700_000_000,
+          meta: baseTransactionMeta,
+          slot: 100,
+          transaction: transactionsByEncoding[encoding],
+          version: 'legacy',
+        };
+
+        it(`surfaces a transactionIndex of 0 on ${encoding} getTransaction responses`, async () => {
+          const connection = createConnection({
+            ...transactionResult,
+            transactionIndex: 0,
+          });
+
+          const response = await connection.getTransaction(signature, {
+            encoding,
+            maxSupportedTransactionVersion: 0,
+          });
+
+          expect(response).to.have.property('transactionIndex', 0);
+        });
+
+        it(`omits transactionIndex from ${encoding} getTransaction responses when the node does not send it`, async () => {
+          const connection = createConnection(transactionResult);
+
+          const response = await connection.getTransaction(signature, {
+            encoding,
+            maxSupportedTransactionVersion: 0,
+          });
+
+          expect(response).to.not.be.null;
+          expect(response).to.not.have.property('transactionIndex');
+        });
+      }
+
+      it('surfaces numRewardPartitions on getBlock responses', async () => {
+        const connection = createConnection(blockResult);
+
+        const block = await connection.getBlock(100, {
+          maxSupportedTransactionVersion: 0,
+        });
+
+        expect(block?.numRewardPartitions).to.eq(3n);
+      });
+
+      it('surfaces numRewardPartitions on getBlockSignatures responses', async () => {
+        const connection = createConnection(blockResult);
+
+        const block = await connection.getBlockSignatures(100);
+
+        expect(block.numRewardPartitions).to.eq(3n);
+      });
     });
 
     it('exposes framework-agnostic RPC configuration', async () => {
@@ -3766,6 +3838,65 @@ describe('Connection', function () {
           expect(getSignatureStatusesCallCount).to.equal(2);
         });
 
+        it('keeps the RPC node apiVersion on the context of the final status check after the block height is exceeded', async () => {
+          const mockSignature =
+            '4oCEqwGrMdBeMxpzuWiukCYqSfV4DsSKXSiVVCh1iJ6pS772X7y219JZP3mgqBz5PhsvprpKyhzChjYc3VSBQXzG';
+          const lastValidBlockHeight = 3;
+
+          await teardownSubscriptions(connection);
+          const fetchBlockHeights = [
+            lastValidBlockHeight,
+            lastValidBlockHeight + 1,
+          ];
+          let getSignatureStatusesCallCount = 0;
+          const fetch = vi.fn().mockImplementation((_url, requestInfo) => {
+            const {method} = JSON.parse(requestInfo.body);
+            const result =
+              method === 'getBlockHeight'
+                ? fetchBlockHeights.shift()
+                : {
+                    context: {apiVersion: '4.0.0', slot: 3},
+                    value:
+                      ++getSignatureStatusesCallCount > 1
+                        ? [
+                            {
+                              confirmationStatus: 'confirmed',
+                              confirmations: 1,
+                              err: null,
+                              slot: 3,
+                            },
+                          ]
+                        : [null],
+                  };
+            return new Response(
+              JSON.stringify({jsonrpc: '2.0', id: '', result}),
+              {
+                headers: {'content-type': 'application/json'},
+                status: 200,
+              },
+            );
+          });
+          connection = stubSubscriptions(url, {fetch});
+          mockRpcMessage({
+            method: 'signatureSubscribe',
+            params: [mockSignature, {commitment: 'confirmed'}],
+            result: new Promise(() => {}), // Never resolve this = never get a response.
+          });
+
+          const confirmationPromise = connection.confirmTransaction({
+            signature: mockSignature,
+            blockhash: SAMPLE_BLOCKHASH,
+            lastValidBlockHeight,
+          });
+          await vi.advanceTimersByTimeAsync(0);
+          await vi.advanceTimersByTimeAsync(1000);
+          await vi.advanceTimersByTimeAsync(1000);
+          const result = await confirmationPromise;
+
+          expect(getSignatureStatusesCallCount).to.equal(2);
+          expect(result.context).to.eql({apiVersion: '4.0.0', slot: 3n});
+        });
+
         it('does not produce an unhandled rejection when the fallback signature status check fails, and still confirms the transaction', async () => {
           const mockSignature =
             '4oCEqwGrMdBeMxpzuWiukCYqSfV4DsSKXSiVVCh1iJ6pS772X7y219JZP3mgqBz5PhsvprpKyhzChjYc3VSBQXzG';
@@ -4168,6 +4299,56 @@ describe('Connection', function () {
 
           expect(await confirmationPromise).to.deep.equal({
             context: {slot: 11n},
+            value: {err: null},
+          });
+        });
+
+        it('keeps the RPC node apiVersion on the context of the signature double-check after the nonce advances', async () => {
+          const mockSignature =
+            'LPJ18iiyfz3G1LpNNbcBnBtaS4dVBdPHKrnELqikjER2DcvB4iyTgz43nKQJH3JQAJHuZdM1xVh5Cnc5Hc7LrqC';
+
+          mockRpcMessage({
+            method: 'signatureSubscribe',
+            params: [mockSignature, {commitment: 'confirmed'}],
+            result: new Promise(() => {}), // Never resolve this = never get a response.
+          });
+
+          const nonceAccountPubkey = new PublicKey(1);
+          const nonceValue = blockhash(new PublicKey(2).toBase58());
+          const authority = new PublicKey(3);
+
+          const confirmationPromise = connection.confirmTransaction({
+            minContextSlot: 0,
+            nonceAccountPubkey,
+            nonceValue,
+            signature: mockSignature,
+          });
+
+          await mockNonceAccountResponse(
+            nonceAccountPubkey.toBase58(),
+            new PublicKey(4).toBase58(), // A new nonce.
+            authority.toBase58(),
+            0,
+          );
+          await mockRpcResponse({
+            method: 'getSignatureStatuses',
+            params: [[mockSignature], {searchTransactionHistory: true}],
+            value: {
+              context: {apiVersion: '4.0.0', slot: 11},
+              value: [
+                {
+                  err: null,
+                  confirmations: 0,
+                  confirmationStatus: 'finalized',
+                  slot: 0,
+                },
+              ],
+            },
+          });
+          await vi.runOnlyPendingTimersAsync();
+
+          expect(await confirmationPromise).to.deep.equal({
+            context: {apiVersion: '4.0.0', slot: 11n},
             value: {err: null},
           });
         });
@@ -4798,6 +4979,41 @@ describe('Connection', function () {
         );
         expect(getSignatureStatusesSpy).toHaveBeenCalledOnce();
         getSignatureStatusesSpy.mockRestore();
+      });
+
+      it('confirm transaction - keeps the RPC node apiVersion on the context of a confirming signature status check', async () => {
+        const mockSignature =
+          'w2Zeq8YkpyB463DttvfzARD7k9ZxGEwbsEw4boEK7jDp3pfoxZbTdLFSsEPhzXhpCcjGi2kHtHFobgX49MMhbWt';
+
+        mockRpcMessage({
+          method: 'signatureSubscribe',
+          params: [mockSignature, {commitment: 'confirmed'}],
+          result: new Promise(() => {}),
+        });
+        await mockRpcResponse({
+          method: 'getSignatureStatuses',
+          params: [[mockSignature]],
+          value: {
+            context: {apiVersion: '4.0.0', slot: 11},
+            value: [
+              {
+                slot: 0,
+                confirmations: 0,
+                confirmationStatus: 'finalized',
+                err: null,
+              },
+            ],
+          },
+        });
+
+        const confirmationPromise =
+          connection.confirmTransaction(mockSignature);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect((await confirmationPromise).context).to.eql({
+          apiVersion: '4.0.0',
+          slot: 11n,
+        });
       });
 
       it('confirm transaction - checks the signature status if the signature subscription state is already terminal when observation begins', async () => {
