@@ -2110,6 +2110,34 @@ describe('Connection', function () {
     }
   });
 
+  it('get leader schedule with undefined slot and config object', async () => {
+    if (mockServer) {
+      const identity = (await Keypair.generate()).publicKey.toBase58();
+      await mockRpcResponse({
+        method: 'getLeaderSchedule',
+        params: [null, {commitment: 'confirmed', identity}],
+        value: {
+          '123vij84ecQEKUvQ7gYMKxKwKF6PbYSzCzzURYA4xULY': [0, 1, 2, 3],
+        },
+      });
+
+      const leaderSchedule = await connection.getLeaderSchedule(undefined, {
+        commitment: 'confirmed',
+        identity,
+      });
+      invariant(leaderSchedule !== null);
+      expect(Object.keys(leaderSchedule).length).to.eq(1);
+    } else {
+      const identity = (await Keypair.generate()).publicKey.toBase58();
+      const leaderSchedule = await connection.getLeaderSchedule(undefined, {
+        commitment: 'confirmed',
+        identity,
+      });
+      invariant(leaderSchedule !== null);
+      expect(Object.keys(leaderSchedule).length).to.be.greaterThan(0);
+    }
+  });
+
   it('get leader schedule for a slot with config object', async () => {
     if (mockServer) {
       const identity = (await Keypair.generate()).publicKey.toBase58();
