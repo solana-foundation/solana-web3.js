@@ -1,12 +1,7 @@
-import {getCompiledTransactionMessageDecoder} from '@solana/kit';
-
 import {VERSION_PREFIX_MASK} from '../transaction/constants';
-import {toUint8ArrayView} from '../utils/typed-array';
 import {Message} from './legacy';
 import {MessageV0} from './v0';
 import {MessageV1} from './v1';
-
-const MESSAGE_DECODER = getCompiledTransactionMessageDecoder();
 
 export type VersionedMessage = Message | MessageV0 | MessageV1;
 
@@ -27,21 +22,17 @@ export const VersionedMessage = {
   deserialize: (serializedMessage: Uint8Array): VersionedMessage => {
     const version =
       VersionedMessage.deserializeMessageVersion(serializedMessage);
-    if (version !== 'legacy' && version !== 0 && version !== 1) {
-      throw new Error(
-        `Transaction message version ${version} deserialization is not supported`,
-      );
+    if (version === 'legacy') {
+      return Message.from(serializedMessage);
+    }
+    if (version === 0) {
+      return MessageV0.deserialize(serializedMessage);
     }
     if (version === 1) {
       return MessageV1.deserialize(serializedMessage);
     }
-    const decoded = MESSAGE_DECODER.decode(toUint8ArrayView(serializedMessage));
-    if (decoded.version === 'legacy') {
-      return Message.fromCompiledMessage(decoded);
-    }
-    if (decoded.version === 0) {
-      return MessageV0.fromCompiledMessage(decoded);
-    }
-    return MessageV1.fromCompiledMessage(decoded);
+    throw new Error(
+      `Transaction message version ${version} deserialization is not supported`,
+    );
   },
 };
