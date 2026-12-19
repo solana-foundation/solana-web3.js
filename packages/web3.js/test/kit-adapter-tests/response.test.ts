@@ -4,9 +4,11 @@ import {
   mapBlockBase,
   mapRpcParsedInnerInstructions,
   mapSimulatedTransactionResponseValue,
+  mapTypedFullBlockTransaction,
   mapTypedParsedTransactionResponse,
   mapTypedTransactionResponse,
 } from '../../src/kit-adapters/response';
+import {MessageV1} from '../../src/message/v1';
 
 const ADDRESS = '11111111111111111111111111111111';
 
@@ -72,7 +74,7 @@ describe('Kit response adapters', () => {
     ]);
   });
 
-  it('should reject unsupported transaction versions instead of mapping them to legacy messages', () => {
+  it('should normalize version 2 transactions and decode their v1 message format', () => {
     // Arrange
     const response = {
       blockTime: null,
@@ -95,9 +97,66 @@ describe('Kit response adapters', () => {
       version: 2n,
     } as unknown as Parameters<typeof mapTypedTransactionResponse>[0];
 
+    // Act
+    const result = mapTypedTransactionResponse(response);
+    const blockTx = mapTypedFullBlockTransaction({
+      meta: createMeta(),
+      transaction: response.transaction,
+      version: 2,
+    } as unknown as Parameters<typeof mapTypedFullBlockTransaction>[0]);
+    const parsedResult = mapTypedParsedTransactionResponse({
+      blockTime: null,
+      meta: createMeta(),
+      slot: 1n,
+      transaction: {
+        message: {
+          accountKeys: [{pubkey: ADDRESS, signer: true, writable: true}],
+          instructions: [],
+          recentBlockhash: ADDRESS,
+        },
+        signatures: [ADDRESS],
+      },
+      version: 2n,
+    } as unknown as Parameters<typeof mapTypedParsedTransactionResponse>[0]);
+
+    // Assert
+    expect(result.version).to.equal(2);
+    expect(result.transaction.message).to.be.instanceOf(MessageV1);
+    expect(
+      (result.transaction.message as MessageV1).transactionConfig
+        ?.priorityFeeLamports,
+    ).to.equal(9000000n);
+    expect(blockTx.version).to.equal(2);
+    expect(blockTx.transaction.message).to.be.instanceOf(MessageV1);
+    expect(parsedResult.version).to.equal(2);
+  });
+
+  it('should reject unsupported transaction versions instead of mapping them to legacy messages', () => {
+    // Arrange
+    const response = {
+      blockTime: null,
+      meta: createMeta(),
+      slot: 1n,
+      transaction: {
+        message: {
+          accountKeys: [ADDRESS],
+          header: {
+            numReadonlySignedAccounts: 0,
+            numReadonlyUnsignedAccounts: 0,
+            numRequiredSignatures: 1,
+          },
+          instructions: [],
+          recentBlockhash: ADDRESS,
+          transactionConfig: {priorityFee: 9000000n},
+        },
+        signatures: [ADDRESS],
+      },
+      version: 3n,
+    } as unknown as Parameters<typeof mapTypedTransactionResponse>[0];
+
     // Act & Assert
     expect(() => mapTypedTransactionResponse(response)).to.throw(
-      'Unsupported transaction version: 2',
+      'Unsupported transaction version: 3',
     );
     expect(() =>
       mapTypedParsedTransactionResponse(
@@ -105,7 +164,7 @@ describe('Kit response adapters', () => {
           typeof mapTypedParsedTransactionResponse
         >[0],
       ),
-    ).to.throw('Unsupported transaction version: 2');
+    ).to.throw('Unsupported transaction version: 3');
   });
 
   it('should preserve stack heights in parsed transaction paths', () => {
