@@ -6736,23 +6736,51 @@ export class Connection
   ): Promise<TransactionSignature>;
 
   /**
+   * Send a signed v2 transaction
+   *
+   * @return The transaction's {@link TransactionId} as returned by the RPC
+   */
+
+  sendTransaction(
+    transaction: SerializableTransactionV2,
+    options?: SendOptions,
+  ): Promise<TransactionId>;
+
+  /**
+   * Send a signed versioned transaction
+   *
+   * @return The transaction's signature as returned by the RPC
+   */
+
+  sendTransaction(
+    transaction: VersionedTransaction,
+    options?: SendOptions,
+  ): Promise<TransactionSignature>;
+
+  /**
    * Send a signed transaction
+   *
+   * @return The transaction's signature, or its {@link TransactionId} if it is
+   *   a v2 transaction, as returned by the RPC
    */
 
   sendTransaction(
     transaction: VersionedTransaction | SerializableTransactionV2,
     options?: SendOptions,
-  ): Promise<TransactionSignature>;
+  ): Promise<TransactionSignature | TransactionId>;
 
   /**
    * Sign and send a transaction
+   *
+   * @return The transaction's signature, or its {@link TransactionId} if it is
+   *   a v2 transaction, as returned by the RPC
    */
 
   async sendTransaction(
     transaction: VersionedTransaction | SerializableTransactionV2 | Transaction,
     signersOrOptions?: Array<TransactionPartialSigner> | SendOptions,
     options?: SendOptions,
-  ): Promise<TransactionSignature> {
+  ): Promise<TransactionSignature | TransactionId> {
     if ('version' in transaction) {
       if (signersOrOptions && Array.isArray(signersOrOptions)) {
         throw new Error('Invalid arguments');
