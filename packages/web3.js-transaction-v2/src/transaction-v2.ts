@@ -260,12 +260,29 @@ export class TransactionV2 {
     if (first === undefined) {
       throw new Error('No signers');
     }
-    if (this.#feePayer === undefined) {
-      this.feePayer = getSignerAddress(first);
-    }
-    const message = this.#compile();
+    const inferredFeePayer =
+      this.#feePayer === undefined ? getSignerAddress(first) : undefined;
+    const message =
+      inferredFeePayer === undefined
+        ? this.#compile()
+        : this.#compileWithFeePayer(inferredFeePayer);
     const signed = await signAll(message, resolveSigners(message, signers));
-    this.#assertUnchanged(message);
+    if (inferredFeePayer !== undefined) {
+      if (
+        this.#feePayer !== undefined ||
+        !equalBytes(
+          this.#compileWithFeePayer(inferredFeePayer).bytes,
+          message.bytes,
+        )
+      ) {
+        throw new Error('Transaction changed while it was being signed');
+      }
+      this.#feePayer = inferredFeePayer;
+      this.#preserved = false;
+      this.#message = message;
+    } else {
+      this.#assertUnchanged(message);
+    }
     this.#signatures = message.signers.map(() => null);
     for (const [index, signature] of signed) {
       this.#signatures[index] = signature;
@@ -492,6 +509,26 @@ export class TransactionV2 {
    * are seen; when the bytes differ from those signed, the signatures are
    * discarded.
    */
+  #compileWithFeePayer(feePayer: PublicKey): SignableMessage {
+    if (!this.#recentBlockhash) {
+      throw new Error('Transaction recentBlockhash required');
+    }
+    const message = MessageV1.compile({
+      instructions: this.#instructions,
+      payerKey: feePayer,
+      recentBlockhash: this.#recentBlockhash,
+      transactionConfig: this.#config,
+    });
+    assertMessageLimits(message);
+    const {numRequiredSignatures} = message.header;
+    const bytes = message.serialize();
+    bytes[0] = V2_VERSION_BYTE;
+    return {
+      bytes,
+      signers: message.staticAccountKeys.slice(0, numRequiredSignatures),
+    };
+  }
+
   #compile(): SignableMessage {
     if (this.#preserved && this.#message) {
       return this.#message;
@@ -502,21 +539,9 @@ export class TransactionV2 {
     if (!this.#feePayer) {
       throw new Error('Transaction fee payer required');
     }
-    const message = MessageV1.compile({
-      instructions: this.#instructions,
-      payerKey: this.#feePayer,
-      recentBlockhash: this.#recentBlockhash,
-      transactionConfig: this.#config,
-    });
-    assertMessageLimits(message);
-    const {numRequiredSignatures} = message.header;
-    const bytes = message.serialize();
-    bytes[0] = V2_VERSION_BYTE;
-    if (!this.#message || !equalBytes(this.#message.bytes, bytes)) {
-      this.#message = {
-        bytes,
-        signers: message.staticAccountKeys.slice(0, numRequiredSignatures),
-      };
+    const compiled = this.#compileWithFeePayer(this.#feePayer);
+    if (!this.#message || !equalBytes(this.#message.bytes, compiled.bytes)) {
+      this.#message = compiled;
       this.#signatures = this.#message.signers.map(() => null);
     }
     return this.#message;

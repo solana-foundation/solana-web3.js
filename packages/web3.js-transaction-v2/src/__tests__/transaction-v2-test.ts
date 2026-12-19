@@ -1533,4 +1533,81 @@ describe('TransactionV2', () => {
       },
     );
   });
+
+  describe('atomic feePayer inference in sign', () => {
+    it('leaves feePayer unset when recentBlockhash is missing', async () => {
+      const transaction = new TransactionV2().add(
+        transfer(mlDsaPayer.signerAddress),
+      );
+
+      await expect(transaction.sign(mlDsaPayer)).rejects.toThrow(
+        'Transaction recentBlockhash required',
+      );
+      expect(transaction.feePayer).toBeUndefined();
+    });
+
+    it('leaves feePayer unset when an unknown signer is passed', async () => {
+      const transaction = new TransactionV2({
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(mlDsaPayer.signerAddress));
+
+      await expect(transaction.sign(mlDsaPayer, mlDsaCosigner)).rejects.toThrow(
+        `unknown signer: ${mlDsaCosigner.signerAddress.toBase58()}`,
+      );
+      expect(transaction.feePayer).toBeUndefined();
+    });
+
+    it('leaves feePayer unset when signing rejects', async () => {
+      const failingSigner: Ed25519Signer = {
+        publicKey: ed25519Payer.publicKey,
+        signBytes: () => Promise.reject(new Error('User rejected signing')),
+      };
+      const transaction = new TransactionV2({
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(ed25519Payer.publicKey));
+
+      await expect(transaction.sign(failingSigner)).rejects.toThrow(
+        'User rejected signing',
+      );
+      expect(transaction.feePayer).toBeUndefined();
+    });
+
+    it('does not overwrite a feePayer set concurrently while signing', async () => {
+      const transaction = new TransactionV2({
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(ed25519Payer.publicKey));
+      const mutatingSigner: Ed25519Signer = {
+        publicKey: ed25519Payer.publicKey,
+        signBytes: async message => {
+          transaction.feePayer = ed25519Cosigner.publicKey;
+          return await ed25519Payer.signBytes(message);
+        },
+      };
+
+      await expect(transaction.sign(mutatingSigner)).rejects.toThrow(
+        'Transaction changed while it was being signed',
+      );
+      expect(transaction.feePayer?.equals(ed25519Cosigner.publicKey)).toBe(
+        true,
+      );
+    });
+
+    it('leaves feePayer unset when the message mutates concurrently while signing', async () => {
+      const transaction = new TransactionV2({
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(ed25519Payer.publicKey));
+      const mutatingSigner: Ed25519Signer = {
+        publicKey: ed25519Payer.publicKey,
+        signBytes: async message => {
+          transaction.recentBlockhash = OTHER_BLOCKHASH;
+          return await ed25519Payer.signBytes(message);
+        },
+      };
+
+      await expect(transaction.sign(mutatingSigner)).rejects.toThrow(
+        'Transaction changed while it was being signed',
+      );
+      expect(transaction.feePayer).toBeUndefined();
+    });
+  });
 });
