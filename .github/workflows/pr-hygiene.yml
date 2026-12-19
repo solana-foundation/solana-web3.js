@@ -2,7 +2,6 @@ name: PR hygiene
 
 on:
   pull_request_target:
-    branches: [main, "maintenance/**"]
     types: [opened, edited, synchronize, reopened]
 
 permissions:
