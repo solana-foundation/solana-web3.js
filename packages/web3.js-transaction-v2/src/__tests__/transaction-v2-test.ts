@@ -1533,4 +1533,158 @@ describe('TransactionV2', () => {
       },
     );
   });
+
+  describe('setConfig validation', () => {
+    it('accepts valid runtime boundary values for every config field', async () => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      })
+        .add(transfer(ed25519Payer.publicKey))
+        .setConfig({
+          computeUnitLimit: 0xffff_ffff,
+          heapSize: 32 * 1024,
+          loadedAccountsDataSizeLimit: 1,
+          priorityFeeLamports: 0xffff_ffff_ffff_ffffn,
+        });
+      await transaction.sign(ed25519Payer);
+
+      const decoded = await TransactionV2.from(transaction.serialize());
+
+      expect(decoded.message.transactionConfig).toEqual({
+        computeUnitLimit: 0xffff_ffff,
+        heapSize: 32 * 1024,
+        loadedAccountsDataSizeLimit: 1,
+        priorityFeeLamports: 0xffff_ffff_ffff_ffffn,
+      });
+
+      transaction.setConfig({
+        computeUnitLimit: 0,
+        heapSize: 256 * 1024,
+        loadedAccountsDataSizeLimit: 0xffff_ffff,
+        priorityFeeLamports: 0n,
+      });
+      await transaction.sign(ed25519Payer);
+
+      const decodedMax = await TransactionV2.from(transaction.serialize());
+      expect(decodedMax.message.transactionConfig).toEqual({
+        computeUnitLimit: 0,
+        heapSize: 256 * 1024,
+        loadedAccountsDataSizeLimit: 0xffff_ffff,
+        priorityFeeLamports: 0n,
+      });
+    });
+
+    it.each([
+      0,
+      1234,
+      32 * 1024 - 1024,
+      32 * 1024 + 1,
+      65_537,
+      256 * 1024 + 1024,
+      524_288,
+      -1024,
+      32_768.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+    ])('rejects invalid heapSize %s', badHeapSize => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      });
+
+      expect(() => transaction.setConfig({heapSize: badHeapSize})).toThrow(
+        `heapSize must be a multiple of 1024 between 32768 and 262144 but found ${String(badHeapSize)}`,
+      );
+    });
+
+    it.each([
+      0,
+      -1,
+      1.5,
+      0x1_0000_0000,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ])('rejects invalid loadedAccountsDataSizeLimit %s', badLimit => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      });
+
+      expect(() =>
+        transaction.setConfig({loadedAccountsDataSizeLimit: badLimit}),
+      ).toThrow(
+        `loadedAccountsDataSizeLimit must be an integer between 1 and 4294967295 but found ${String(badLimit)}`,
+      );
+    });
+
+    it.each([
+      -1,
+      1.5,
+      0x1_0000_0000,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ])('rejects invalid computeUnitLimit %s', badLimit => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      });
+
+      expect(() => transaction.setConfig({computeUnitLimit: badLimit})).toThrow(
+        `computeUnitLimit must be an integer between 0 and 4294967295 but found ${String(badLimit)}`,
+      );
+    });
+
+    it.each([
+      -1n,
+      1n << 64n,
+      100 as unknown as bigint,
+      Number.NaN as unknown as bigint,
+    ])('rejects invalid priorityFeeLamports %s', badFee => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      });
+
+      expect(() =>
+        transaction.setConfig({priorityFeeLamports: badFee}),
+      ).toThrow(
+        `priorityFeeLamports must be a bigint between 0 and 18446744073709551615 but found ${String(badFee)}`,
+      );
+    });
+
+    it('keeps existing config and signatures when validation fails', async () => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      })
+        .add(transfer(ed25519Payer.publicKey))
+        .setConfig({
+          computeUnitLimit: 300_000,
+          heapSize: 65_536,
+          loadedAccountsDataSizeLimit: 64 * 1024 * 1024,
+        });
+      await transaction.sign(ed25519Payer);
+      const wireBefore = transaction.serialize();
+
+      expect(() => transaction.setConfig({heapSize: 1234})).toThrow(
+        'heapSize must be a multiple of 1024 between 32768 and 262144 but found 1234',
+      );
+      expect(() =>
+        transaction.setConfig({loadedAccountsDataSizeLimit: 0}),
+      ).toThrow(
+        'loadedAccountsDataSizeLimit must be an integer between 1 and 4294967295 but found 0',
+      );
+
+      expect(transaction.message.transactionConfig).toEqual({
+        computeUnitLimit: 300_000,
+        heapSize: 65_536,
+        loadedAccountsDataSizeLimit: 64 * 1024 * 1024,
+      });
+      expect(transaction.serialize()).toEqual(wireBefore);
+      expect(await transaction.verifySignatures()).toBe(true);
+    });
+  });
 });
