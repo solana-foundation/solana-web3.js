@@ -42,6 +42,7 @@ const MAX_SIGNERS = 12;
 const MAX_ACCOUNT_ADDRESSES = 64;
 const MAX_INSTRUCTIONS = 64;
 const MAX_ACCOUNTS_PER_INSTRUCTION = 255;
+const COMPUTE_BUDGET_PROGRAM_ID = 'ComputeBudget111111111111111111111111111111';
 const V1_VERSION_BYTE = 0x81;
 const V2_VERSION_BYTE = 0x82;
 const ED25519_SIGNATURE_LENGTH = 64;
@@ -601,6 +602,16 @@ function toSizeLimit(sizeLimit: number | undefined): TransactionV2SizeLimit {
  * instruction.
  */
 function assertMessageLimits(message: MessageV1) {
+  for (const instruction of message.compiledInstructions) {
+    if (
+      message.staticAccountKeys[instruction.programIdIndex]?.toBase58() ===
+      COMPUTE_BUDGET_PROGRAM_ID
+    ) {
+      throw new Error(
+        'ComputeBudgetProgram instructions are ignored by v2 transactions; use setConfig({ computeUnitLimit, priorityFeeLamports, loadedAccountsDataSizeLimit, heapSize }) instead',
+      );
+    }
+  }
   const {header, staticAccountKeys, compiledInstructions} = message;
   const signerCount = header.numRequiredSignatures;
   if (signerCount < 1 || signerCount > MAX_SIGNERS) {

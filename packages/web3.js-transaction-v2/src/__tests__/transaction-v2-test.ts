@@ -1534,3 +1534,39 @@ describe('TransactionV2', () => {
     );
   });
 });
+
+describe('TransactionV2 ComputeBudgetProgram guard', () => {
+  it('rejects ComputeBudgetProgram instructions and points callers to setConfig()', async () => {
+    const payer = await Keypair.generate();
+    const blockhashKey = await Keypair.generate();
+    const cbProgramId = new PublicKey(
+      'ComputeBudget111111111111111111111111111111',
+    );
+    const ix = new TransactionInstruction({
+      data: Buffer.from([3, 1, 0, 0, 0, 0, 0, 0, 0]),
+      keys: [],
+      programId: cbProgramId,
+    });
+    const tx = new TransactionV2({
+      feePayer: payer.publicKey,
+      recentBlockhash: blockhashKey.publicKey.toBase58() as never,
+    }).add(ix);
+
+    expect(() => tx.serializeMessage()).toThrow(/setConfig/);
+  });
+
+  it('rejects Kit-format ComputeBudgetProgram instructions as well', async () => {
+    const payer = await Keypair.generate();
+    const blockhashKey = await Keypair.generate();
+    const tx = new TransactionV2({
+      feePayer: payer.publicKey,
+      recentBlockhash: blockhashKey.publicKey.toBase58() as never,
+    }).add({
+      data: Uint8Array.from([2, 0x40, 0x0d, 0x03, 0x00]),
+      programAddress:
+        'ComputeBudget111111111111111111111111111111' as never,
+    });
+
+    expect(() => tx.serializeMessage()).toThrow(/setConfig/);
+  });
+});
