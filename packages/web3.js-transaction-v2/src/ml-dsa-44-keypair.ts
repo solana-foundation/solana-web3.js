@@ -42,6 +42,16 @@ export async function createMlDsa44SignerAddress(
   mlDsaPublicKey: Uint8Array,
   bump: number,
 ): Promise<PublicKey> {
+  if (mlDsaPublicKey.length !== ML_DSA_44.publicKeyLength) {
+    throw new Error(
+      `ML-DSA-44 public key must be ${ML_DSA_44.publicKeyLength} bytes but found ${mlDsaPublicKey.length}`,
+    );
+  }
+  if (!Number.isInteger(bump) || bump < 0 || bump > 255) {
+    throw new Error(
+      `ML-DSA-44 bump must be an integer in [0, 255] but found ${bump}`,
+    );
+  }
   return await PublicKey.createProgramAddress(
     [...(await getTypedSignerSeeds(mlDsaPublicKey)), Uint8Array.of(bump)],
     SystemProgram.programId,

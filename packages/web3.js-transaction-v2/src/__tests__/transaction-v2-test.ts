@@ -917,7 +917,7 @@ describe('TransactionV2', () => {
       }).add(...cosigners.map(cosigner => memo(cosigner.publicKey)));
 
       expect(() => transaction.serializeMessage()).toThrow(
-        'v2 transactions require 1 to 12 signers but found 13',
+        'Version 1 messages support at most 12 signers but found 13',
       );
     });
 
@@ -928,7 +928,7 @@ describe('TransactionV2', () => {
       }).add(readAccounts(63));
 
       expect(() => transaction.serializeMessage()).toThrow(
-        'v2 transactions support at most 64 account addresses but found 65',
+        'Version 1 messages support at most 64 account addresses but found 65',
       );
     });
 
@@ -939,7 +939,7 @@ describe('TransactionV2', () => {
       }).add(readAccounts(256, () => RECIPIENT));
 
       expect(() => transaction.serializeMessage()).toThrow(
-        'v2 transactions support at most 255 accounts per instruction but instruction 0 has 256',
+        'Version 1 messages support at most 255 accounts per instruction but instruction 0 has 256',
       );
     });
 

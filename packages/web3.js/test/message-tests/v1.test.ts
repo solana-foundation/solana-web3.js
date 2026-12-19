@@ -303,6 +303,132 @@ describe('MessageV1', () => {
     );
   });
 
+  it('compiles with 12 signers and rejects more than 12 signers', () => {
+    const payerKey = getUniqueAddress();
+    const programId = getUniqueAddress();
+    const cosigners = createTestKeys(12);
+    const maxMessage = MessageV1.compile({
+      payerKey,
+      recentBlockhash: TEST_RECENT_BLOCKHASH,
+      instructions: [
+        new TransactionInstruction({
+          programId,
+          keys: cosigners.slice(0, 11).map(pubkey => ({
+            pubkey,
+            isSigner: true,
+            isWritable: false,
+          })),
+          data: new Uint8Array(0),
+        }),
+      ],
+    });
+    expect(maxMessage.header.numRequiredSignatures).to.equal(12);
+
+    expect(() =>
+      MessageV1.compile({
+        payerKey,
+        recentBlockhash: TEST_RECENT_BLOCKHASH,
+        instructions: [
+          new TransactionInstruction({
+            programId,
+            keys: cosigners.map(pubkey => ({
+              pubkey,
+              isSigner: true,
+              isWritable: false,
+            })),
+            data: new Uint8Array(0),
+          }),
+        ],
+      }),
+    ).to.throw('Version 1 messages support at most 12 signers but found 13');
+  });
+
+  it('compiles with 64 account addresses and rejects more than 64 account addresses', () => {
+    const payerKey = getUniqueAddress();
+    const programId = getUniqueAddress();
+    const accounts = createTestKeys(63);
+    const maxMessage = MessageV1.compile({
+      payerKey,
+      recentBlockhash: TEST_RECENT_BLOCKHASH,
+      instructions: [
+        new TransactionInstruction({
+          programId,
+          keys: accounts.slice(0, 62).map(pubkey => ({
+            pubkey,
+            isSigner: false,
+            isWritable: false,
+          })),
+          data: new Uint8Array(0),
+        }),
+      ],
+    });
+    expect(maxMessage.staticAccountKeys).to.have.length(64);
+
+    expect(() =>
+      MessageV1.compile({
+        payerKey,
+        recentBlockhash: TEST_RECENT_BLOCKHASH,
+        instructions: [
+          new TransactionInstruction({
+            programId,
+            keys: accounts.map(pubkey => ({
+              pubkey,
+              isSigner: false,
+              isWritable: false,
+            })),
+            data: new Uint8Array(0),
+          }),
+        ],
+      }),
+    ).to.throw(
+      'Version 1 messages support at most 64 account addresses but found 65',
+    );
+  });
+
+  it('compiles an instruction with 255 accounts and rejects more than 255 accounts', () => {
+    const payerKey = getUniqueAddress();
+    const programId = getUniqueAddress();
+    const repeatedKey = getUniqueAddress();
+    const maxMessage = MessageV1.compile({
+      payerKey,
+      recentBlockhash: TEST_RECENT_BLOCKHASH,
+      instructions: [
+        new TransactionInstruction({
+          programId,
+          keys: Array.from({length: 255}, () => ({
+            pubkey: repeatedKey,
+            isSigner: false,
+            isWritable: false,
+          })),
+          data: new Uint8Array(0),
+        }),
+      ],
+    });
+    expect(maxMessage.compiledInstructions[0].accountKeyIndexes).to.have.length(
+      255,
+    );
+
+    expect(() =>
+      MessageV1.compile({
+        payerKey,
+        recentBlockhash: TEST_RECENT_BLOCKHASH,
+        instructions: [
+          new TransactionInstruction({
+            programId,
+            keys: Array.from({length: 256}, () => ({
+              pubkey: repeatedKey,
+              isSigner: false,
+              isWritable: false,
+            })),
+            data: new Uint8Array(0),
+          }),
+        ],
+      }),
+    ).to.throw(
+      'Version 1 messages support at most 255 accounts per instruction but instruction 0 has 256',
+    );
+  });
+
   it('round trips an empty transaction config as undefined', () => {
     const message = MessageV1.compile({
       payerKey: getUniqueAddress(),

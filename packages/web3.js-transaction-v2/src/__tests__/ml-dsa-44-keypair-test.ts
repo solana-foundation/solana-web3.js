@@ -3,6 +3,7 @@ import {ML_DSA_44} from '@solana/web3.js-signature-schemes';
 import {describe, expect, it} from 'vitest';
 
 import {MlDsa44Keypair} from '../index.js';
+import {createMlDsa44SignerAddress} from '../ml-dsa-44-keypair.js';
 
 const encoder = new TextEncoder();
 
@@ -134,6 +135,49 @@ describe('MlDsa44Keypair', () => {
   it('rejects a seed that is not 32 bytes', async () => {
     await expect(MlDsa44Keypair.fromSeed(new Uint8Array(31))).rejects.toThrow(
       'ML-DSA-44 seed must be 32 bytes but found 31',
+    );
+  });
+});
+
+describe('createMlDsa44SignerAddress', () => {
+  const seed = Uint8Array.from({length: 32}, (_, index) => index + 1);
+
+  it('derives the same signer address as MlDsa44Keypair.fromSeed', async () => {
+    const keypair = await MlDsa44Keypair.fromSeed(seed);
+
+    const derived = await createMlDsa44SignerAddress(
+      keypair.mlDsaPublicKey,
+      keypair.bump,
+    );
+
+    expect(derived.equals(keypair.signerAddress)).toBe(true);
+  });
+
+  it.each([0, 32, 1311, 1313])(
+    'rejects a public key of length %i',
+    async length => {
+      await expect(
+        createMlDsa44SignerAddress(new Uint8Array(length), 255),
+      ).rejects.toThrow(
+        `ML-DSA-44 public key must be 1312 bytes but found ${length}`,
+      );
+    },
+  );
+
+  it.each([
+    -1,
+    256,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ])('rejects an invalid bump %s', async bump => {
+    const keypair = await MlDsa44Keypair.fromSeed(seed);
+
+    await expect(
+      createMlDsa44SignerAddress(keypair.mlDsaPublicKey, bump),
+    ).rejects.toThrow(
+      `ML-DSA-44 bump must be an integer in [0, 255] but found ${bump}`,
     );
   });
 });
