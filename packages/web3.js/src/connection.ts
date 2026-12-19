@@ -4863,6 +4863,8 @@ export class Connection
     ) {
       slot = slotOrCommitmentOrConfig;
       rawCommitmentOrConfig = commitmentOrConfig;
+    } else if (slotOrCommitmentOrConfig === undefined) {
+      rawCommitmentOrConfig = commitmentOrConfig;
     } else {
       rawCommitmentOrConfig = slotOrCommitmentOrConfig;
     }
