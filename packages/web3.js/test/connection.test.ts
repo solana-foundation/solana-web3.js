@@ -5863,7 +5863,7 @@ describe('Connection', function () {
         expect(responses).to.eql([null, null, null, null]);
       });
 
-      it('rejects a v2 transaction returned by getTransaction as an unsupported version', async () => {
+      it('decodes a v2 transaction returned by getTransaction', async () => {
         await mockRpcResponse({
           method: 'getTransaction',
           params: [
@@ -5891,13 +5891,53 @@ describe('Connection', function () {
           },
         });
 
+        const response = await connection.getTransaction(
+          SAMPLE_TRANSACTION_ID,
+          {maxSupportedTransactionVersion: 255},
+        );
+
+        expect(response).to.not.be.null;
+        expect(response!.version).to.eql(2);
+        expect(response!.transaction.signatures).to.eql([
+          SAMPLE_TRANSACTION_ID,
+        ]);
+      });
+
+      it('rejects a v3 transaction returned by getTransaction as an unsupported version', async () => {
+        await mockRpcResponse({
+          method: 'getTransaction',
+          params: [
+            SAMPLE_TRANSACTION_ID,
+            {commitment: 'confirmed', maxSupportedTransactionVersion: 255},
+          ],
+          value: {
+            blockTime: null,
+            meta: null,
+            slot: 3,
+            transaction: {
+              message: {
+                accountKeys: [PublicKey.default.toBase58()],
+                header: {
+                  numReadonlySignedAccounts: 0,
+                  numReadonlyUnsignedAccounts: 0,
+                  numRequiredSignatures: 1,
+                },
+                instructions: [],
+                recentBlockhash: SAMPLE_BLOCKHASH,
+              },
+              signatures: [SAMPLE_TRANSACTION_ID],
+            },
+            version: 3,
+          },
+        });
+
         const responsePromise = connection.getTransaction(
           SAMPLE_TRANSACTION_ID,
           {maxSupportedTransactionVersion: 255},
         );
 
         await expect(responsePromise).rejects.toThrow(
-          'Unsupported transaction version: 2',
+          'Unsupported transaction version: 3',
         );
       });
 
