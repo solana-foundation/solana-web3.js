@@ -45,6 +45,11 @@ const MAX_ACCOUNTS_PER_INSTRUCTION = 255;
 const V1_VERSION_BYTE = 0x81;
 const V2_VERSION_BYTE = 0x82;
 const ED25519_SIGNATURE_LENGTH = 64;
+const MAX_U32 = 0xffff_ffff;
+const MAX_U64 = 0xffff_ffff_ffff_ffffn;
+const MIN_HEAP_SIZE = 32 * 1024;
+const MAX_HEAP_SIZE = 256 * 1024;
+const HEAP_SIZE_MULTIPLE_OF = 1024;
 
 const MESSAGE_DECODER = getCompiledTransactionMessageDecoder();
 const TRANSACTION_ID_PREFIX = new TextEncoder().encode('solana-tx-message-v1');
@@ -239,8 +244,12 @@ export class TransactionV2 {
    * limit zero bytes of loaded account data.
    */
   setConfig(config: V1TransactionConfig | undefined): this {
+    const nextConfig = config === undefined ? undefined : {...config};
+    if (nextConfig !== undefined) {
+      assertValidTransactionConfig(nextConfig);
+    }
     this.#invalidate();
-    this.#config = config === undefined ? undefined : {...config};
+    this.#config = nextConfig;
     return this;
   }
 
@@ -579,6 +588,69 @@ async function signTyped(
   );
   assertEd25519Signature(signature);
   return {scheme: 'ed25519', signature};
+}
+
+function assertIntegerInRange(
+  value: number,
+  min: number,
+  max: number,
+  name: string,
+) {
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(
+      `${name} must be an integer between ${min} and ${max} but found ${String(value)}`,
+    );
+  }
+}
+
+function assertValidHeapSize(value: number) {
+  if (
+    !Number.isInteger(value) ||
+    value < MIN_HEAP_SIZE ||
+    value > MAX_HEAP_SIZE ||
+    value % HEAP_SIZE_MULTIPLE_OF !== 0
+  ) {
+    throw new Error(
+      `heapSize must be a multiple of ${HEAP_SIZE_MULTIPLE_OF} between ${MIN_HEAP_SIZE} and ${MAX_HEAP_SIZE} but found ${String(value)}`,
+    );
+  }
+}
+
+function assertU64ConfigValue(value: bigint, name: string) {
+  if (typeof value !== 'bigint' || value < 0n || value > MAX_U64) {
+    throw new Error(
+      `${name} must be a bigint between 0 and ${MAX_U64} but found ${String(value)}`,
+    );
+  }
+}
+
+/**
+ * Validates V1TransactionConfig fields against Agave runtime sanitization and
+ * wire-format bounds before mutating transaction state.
+ */
+function assertValidTransactionConfig(config: V1TransactionConfig) {
+  if (config.computeUnitLimit !== undefined) {
+    assertIntegerInRange(
+      config.computeUnitLimit,
+      0,
+      MAX_U32,
+      'computeUnitLimit',
+    );
+  }
+  if (config.heapSize !== undefined) {
+    assertValidHeapSize(config.heapSize);
+  }
+  if (config.loadedAccountsDataSizeLimit !== undefined) {
+    assertIntegerInRange(
+      config.loadedAccountsDataSizeLimit,
+      1,
+      MAX_U32,
+      'loadedAccountsDataSizeLimit',
+    );
+  }
+  if (config.priorityFeeLamports !== undefined) {
+    assertU64ConfigValue(config.priorityFeeLamports, 'priorityFeeLamports');
+  }
 }
 
 function toSizeLimit(sizeLimit: number | undefined): TransactionV2SizeLimit {
