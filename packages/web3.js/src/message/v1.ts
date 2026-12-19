@@ -23,7 +23,12 @@ import {
   type InstructionInput,
 } from '../kit-adapters/instruction-plan';
 import {PublicKey} from '../publickey';
-import {V1_MAX_INSTRUCTIONS} from '../transaction/constants';
+import {
+  V1_MAX_ACCOUNT_ADDRESSES,
+  V1_MAX_ACCOUNTS_PER_INSTRUCTION,
+  V1_MAX_INSTRUCTIONS,
+  V1_MAX_SIGNERS,
+} from '../transaction/constants';
 import {toPackedUint8Array, toUint8ArrayView} from '../utils/typed-array';
 import {MessageAccountKeys} from './account-keys';
 import {CompiledKeys} from './compiled-keys';
@@ -140,8 +145,25 @@ export class MessageV1 {
     }
     const compiledKeys = CompiledKeys.compile(instructions, args.payerKey);
     const [header, staticAccountKeys] = compiledKeys.getMessageComponents();
+    if (header.numRequiredSignatures > V1_MAX_SIGNERS) {
+      throw new Error(
+        `Version 1 messages support at most ${V1_MAX_SIGNERS} signers but found ${header.numRequiredSignatures}`,
+      );
+    }
+    if (staticAccountKeys.length > V1_MAX_ACCOUNT_ADDRESSES) {
+      throw new Error(
+        `Version 1 messages support at most ${V1_MAX_ACCOUNT_ADDRESSES} account addresses but found ${staticAccountKeys.length}`,
+      );
+    }
     const accountKeys = new MessageAccountKeys(staticAccountKeys);
     const compiledInstructions = accountKeys.compileInstructions(instructions);
+    for (const [index, {accountKeyIndexes}] of compiledInstructions.entries()) {
+      if (accountKeyIndexes.length > V1_MAX_ACCOUNTS_PER_INSTRUCTION) {
+        throw new Error(
+          `Version 1 messages support at most ${V1_MAX_ACCOUNTS_PER_INSTRUCTION} accounts per instruction but instruction ${index} has ${accountKeyIndexes.length}`,
+        );
+      }
+    }
     return new MessageV1({
       header,
       staticAccountKeys,
