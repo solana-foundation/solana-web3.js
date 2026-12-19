@@ -1326,6 +1326,59 @@ describe('TransactionV2', () => {
   });
 
   describe('changes while signing', () => {
+    it('keeps a fee payer the caller sets while a failing sign is pending', async () => {
+      let fail!: () => void;
+      const gate = new Promise<void>((_, reject) => {
+        fail = () => reject(new Error('signer rejected'));
+      });
+      const failingPayer: Ed25519Signer = {
+        publicKey: ed25519Cosigner.publicKey,
+        signBytes: async () => {
+          await gate;
+          throw new Error('unreachable');
+        },
+      };
+      const transaction = new TransactionV2({
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(memo(ed25519Cosigner.publicKey));
+
+      const pending = transaction.sign(failingPayer);
+      expect(transaction.feePayer?.equals(ed25519Cosigner.publicKey)).toBe(
+        true,
+      );
+      transaction.feePayer = mlDsaPayer.signerAddress;
+      fail();
+
+      await expect(pending).rejects.toThrow('signer rejected');
+      expect(transaction.feePayer).toBe(mlDsaPayer.signerAddress);
+    });
+
+    it('rolls back an inferred fee payer when the message changes while signing', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const slowPayer: Ed25519Signer = {
+        publicKey: ed25519Cosigner.publicKey,
+        signBytes: async message => {
+          await gate;
+          return await ed25519Cosigner.signBytes(message);
+        },
+      };
+      const transaction = new TransactionV2({
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(memo(ed25519Cosigner.publicKey));
+
+      const pending = transaction.sign(slowPayer);
+      transaction.add(memo(ed25519Cosigner.publicKey));
+      release();
+
+      await expect(pending).rejects.toThrow(
+        'Transaction changed while it was being signed',
+      );
+      expect(transaction.feePayer).toBeUndefined();
+    });
+
     it('rejects a sign whose message changes before it finishes', async () => {
       let release!: () => void;
       const gate = new Promise<void>(resolve => {

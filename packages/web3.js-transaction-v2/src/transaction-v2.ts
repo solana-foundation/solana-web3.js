@@ -260,24 +260,28 @@ export class TransactionV2 {
     if (first === undefined) {
       throw new Error('No signers');
     }
-    const hadFeePayer = this.#feePayer !== undefined;
-    const previousPreserved = this.#preserved;
-    if (!hadFeePayer) {
-      this.feePayer = getSignerAddress(first);
+    // The inferred payer is rolled back if signing fails, unless the caller
+    // has set a fee payer of their own while a signer was pending.
+    let inferredFeePayer: PublicKey | undefined;
+    if (this.#feePayer === undefined) {
+      inferredFeePayer = getSignerAddress(first);
+      this.feePayer = inferredFeePayer;
     }
     let message: SignableMessage;
     let signed: Array<[number, TypedSignature]>;
     try {
       message = this.#compile();
       signed = await signAll(message, resolveSigners(message, signers));
+      this.#assertUnchanged(message);
     } catch (error) {
-      if (!hadFeePayer) {
+      if (
+        inferredFeePayer !== undefined &&
+        this.#feePayer === inferredFeePayer
+      ) {
         this.#feePayer = undefined;
-        this.#preserved = previousPreserved;
       }
       throw error;
     }
-    this.#assertUnchanged(message);
     this.#signatures = message.signers.map(() => null);
     for (const [index, signature] of signed) {
       this.#signatures[index] = signature;

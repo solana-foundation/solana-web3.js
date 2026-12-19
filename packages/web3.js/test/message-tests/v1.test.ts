@@ -418,6 +418,27 @@ describe('MessageV1', () => {
     );
   });
 
+  it('rejects a config mask with the highest bit set', () => {
+    const message = MessageV1.compile({
+      instructions: [
+        new TransactionInstruction({
+          programId: getUniqueAddress(),
+          keys: [],
+          data: new Uint8Array([0xab]),
+        }),
+      ],
+      payerKey: getUniqueAddress(),
+      recentBlockhash: TEST_RECENT_BLOCKHASH,
+    });
+    const serialized = message.serialize();
+    // Byte 7 holds bits 24..31 of the little-endian u32 config mask.
+    serialized[7] |= 0b1000_0000;
+
+    expect(() => MessageV1.deserialize(serialized)).to.throw(
+      'Unexpected bits set in the transaction config mask',
+    );
+  });
+
   it('isAccountWritable', () => {
     const staticAccountKeys = [
       getUniqueAddress(),

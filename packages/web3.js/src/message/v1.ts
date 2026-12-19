@@ -196,13 +196,6 @@ export class MessageV1 {
     if ((decoded.configMask & ~TRANSACTION_CONFIG_KNOWN_BIT_MASK) !== 0) {
       throw new Error('Unexpected bits set in the transaction config mask');
     }
-    if ((decoded.configMask & ~0b1_1111) !== 0) {
-      throw new Error(
-        'Invalid transaction config mask 0x' +
-          (decoded.configMask >>> 0).toString(16) +
-          ': reserved bits above bit 4 must be unset',
-      );
-    }
     const decompiledConfig = decompileTransactionConfig(
       decoded.configMask,
       decoded.configValues,
