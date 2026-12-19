@@ -1533,4 +1533,40 @@ describe('TransactionV2', () => {
       },
     );
   });
+  it('leaves feePayer unset if sign() fails before signing completes', async () => {
+    const feePayer = await Keypair.generate();
+    const extraSigner = await Keypair.generate();
+    const tx = new TransactionV2({recentBlockhash: RECENT_BLOCKHASH});
+    await expect(tx.sign(feePayer, extraSigner)).rejects.toThrow(
+      /unknown signer/i,
+    );
+    expect(tx.feePayer).toBeUndefined();
+
+    const txNoBlockhash = new TransactionV2();
+    await expect(txNoBlockhash.sign(feePayer)).rejects.toThrow(
+      /recentBlockhash/i,
+    );
+    expect(txNoBlockhash.feePayer).toBeUndefined();
+  });
+
+  it('rejects v2 wire transactions with unknown or reserved configMask bits', async () => {
+    const feePayer = await Keypair.generate();
+    const tx = new TransactionV2({
+      feePayer: feePayer.publicKey,
+      recentBlockhash: RECENT_BLOCKHASH,
+    });
+    await tx.sign(feePayer);
+    const wire = tx.serialize();
+    // Bytes 4..8 are the little-endian u32 configMask; set reserved bit 5 (0x20).
+    wire[4] = wire[4]! | 0x20;
+    await expect(TransactionV2.from(wire)).rejects.toThrow(
+      /Invalid transaction config mask/i,
+    );
+    // Also check high bit 31 (0x80000000).
+    wire[4] = wire[4]! & ~0x20;
+    wire[7] = wire[7]! | 0x80;
+    await expect(TransactionV2.from(wire)).rejects.toThrow(
+      /Invalid transaction config mask/i,
+    );
+  });
 });

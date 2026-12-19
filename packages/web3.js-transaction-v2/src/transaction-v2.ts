@@ -260,11 +260,23 @@ export class TransactionV2 {
     if (first === undefined) {
       throw new Error('No signers');
     }
-    if (this.#feePayer === undefined) {
+    const hadFeePayer = this.#feePayer !== undefined;
+    const previousPreserved = this.#preserved;
+    if (!hadFeePayer) {
       this.feePayer = getSignerAddress(first);
     }
-    const message = this.#compile();
-    const signed = await signAll(message, resolveSigners(message, signers));
+    let message: SignableMessage;
+    let signed: Array<[number, TypedSignature]>;
+    try {
+      message = this.#compile();
+      signed = await signAll(message, resolveSigners(message, signers));
+    } catch (error) {
+      if (!hadFeePayer) {
+        this.#feePayer = undefined;
+        this.#preserved = previousPreserved;
+      }
+      throw error;
+    }
     this.#assertUnchanged(message);
     this.#signatures = message.signers.map(() => null);
     for (const [index, signature] of signed) {
@@ -413,6 +425,18 @@ export class TransactionV2 {
       throw new Error(
         `Expected v2 transaction version byte 0x82 but found 0x${(wire[0] ?? 0).toString(16).padStart(2, '0')}`,
       );
+    }
+    if (wire.length >= 8) {
+      const configMask =
+        (wire[4]! | (wire[5]! << 8) | (wire[6]! << 16) | (wire[7]! << 24)) >>>
+        0;
+      if ((configMask & ~0b1_1111) !== 0) {
+        throw new Error(
+          'Invalid transaction config mask 0x' +
+            configMask.toString(16) +
+            ': reserved bits above bit 4 must be unset',
+        );
+      }
     }
     const [, messageLength] = MESSAGE_DECODER.read(wire, 0);
     // The message is encoded exactly as a v1 message apart from its version
