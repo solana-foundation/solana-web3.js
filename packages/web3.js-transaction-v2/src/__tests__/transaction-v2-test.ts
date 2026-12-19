@@ -1533,4 +1533,93 @@ describe('TransactionV2', () => {
       },
     );
   });
+
+  describe('setConfig', () => {
+    it('accepts boundary values for every u32 and u64 config field', async () => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      })
+        .add(transfer(ed25519Payer.publicKey))
+        .setConfig({
+          computeUnitLimit: 0xffff_ffff,
+          heapSize: 0,
+          loadedAccountsDataSizeLimit: 0xffff_ffff,
+          priorityFeeLamports: 0xffff_ffff_ffff_ffffn,
+        });
+      await transaction.sign(ed25519Payer);
+
+      const decoded = await TransactionV2.from(transaction.serialize());
+
+      expect(decoded.message.transactionConfig).toEqual({
+        computeUnitLimit: 0xffff_ffff,
+        heapSize: 0,
+        loadedAccountsDataSizeLimit: 0xffff_ffff,
+        priorityFeeLamports: 0xffff_ffff_ffff_ffffn,
+      });
+    });
+
+    it.each([
+      ['computeUnitLimit'],
+      ['heapSize'],
+      ['loadedAccountsDataSizeLimit'],
+    ] as const)('rejects invalid u32 values for %s', field => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      });
+
+      for (const bad of [
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        Number.NEGATIVE_INFINITY,
+        -1,
+        1.5,
+        0x1_0000_0000,
+      ]) {
+        expect(() => transaction.setConfig({[field]: bad})).toThrow(
+          `${field} must be an integer between 0 and 4294967295 but found ${String(bad)}`,
+        );
+      }
+    });
+
+    it.each([
+      [-1n],
+      [1n << 64n],
+      [100 as unknown as bigint],
+      [Number.NaN as unknown as bigint],
+    ])('rejects invalid priorityFeeLamports value %s', bad => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      });
+
+      expect(() => transaction.setConfig({priorityFeeLamports: bad})).toThrow(
+        `priorityFeeLamports must be a bigint between 0 and 18446744073709551615 but found ${String(bad)}`,
+      );
+    });
+
+    it('keeps existing config and signatures when validation fails', async () => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      })
+        .add(transfer(ed25519Payer.publicKey))
+        .setConfig({computeUnitLimit: 300_000});
+      await transaction.sign(ed25519Payer);
+      const wireBefore = transaction.serialize();
+
+      expect(() =>
+        transaction.setConfig({computeUnitLimit: Number.NaN}),
+      ).toThrow(
+        'computeUnitLimit must be an integer between 0 and 4294967295 but found NaN',
+      );
+
+      expect(transaction.message.transactionConfig).toEqual({
+        computeUnitLimit: 300_000,
+      });
+      expect(transaction.serialize()).toEqual(wireBefore);
+      expect(await transaction.verifySignatures()).toBe(true);
+    });
+  });
 });

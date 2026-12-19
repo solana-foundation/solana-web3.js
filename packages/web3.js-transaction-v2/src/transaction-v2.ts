@@ -45,6 +45,8 @@ const MAX_ACCOUNTS_PER_INSTRUCTION = 255;
 const V1_VERSION_BYTE = 0x81;
 const V2_VERSION_BYTE = 0x82;
 const ED25519_SIGNATURE_LENGTH = 64;
+const MAX_U32 = 0xffff_ffff;
+const MAX_U64 = 0xffff_ffff_ffff_ffffn;
 
 const MESSAGE_DECODER = getCompiledTransactionMessageDecoder();
 const TRANSACTION_ID_PREFIX = new TextEncoder().encode('solana-tx-message-v1');
@@ -237,10 +239,18 @@ export class TransactionV2 {
    * set before. A v1 or v2 transaction without a compute unit limit is
    * budgeted zero compute units, and one without a loaded accounts data size
    * limit zero bytes of loaded account data.
+   *
+   * @throws if any defined field is not a non-negative integer within its
+   * wire-format range (`u32` for `computeUnitLimit`, `heapSize` and
+   * `loadedAccountsDataSizeLimit`; `u64` bigint for `priorityFeeLamports`).
    */
   setConfig(config: V1TransactionConfig | undefined): this {
+    const nextConfig = config === undefined ? undefined : {...config};
+    if (nextConfig !== undefined) {
+      assertValidTransactionConfig(nextConfig);
+    }
     this.#invalidate();
-    this.#config = config === undefined ? undefined : {...config};
+    this.#config = nextConfig;
     return this;
   }
 
@@ -579,6 +589,45 @@ async function signTyped(
   );
   assertEd25519Signature(signature);
   return {scheme: 'ed25519', signature};
+}
+
+function assertU32ConfigValue(value: number, name: string) {
+  if (!Number.isInteger(value) || value < 0 || value > MAX_U32) {
+    throw new Error(
+      `${name} must be an integer between 0 and ${MAX_U32} but found ${String(value)}`,
+    );
+  }
+}
+
+function assertU64ConfigValue(value: bigint, name: string) {
+  if (typeof value !== 'bigint' || value < 0n || value > MAX_U64) {
+    throw new Error(
+      `${name} must be a bigint between 0 and ${MAX_U64} but found ${String(value)}`,
+    );
+  }
+}
+
+/**
+ * Checks that every defined field of a {@link V1TransactionConfig} fits in its
+ * wire-format integer type, rejecting `NaN`, non-integers and out-of-range
+ * values before compilation.
+ */
+function assertValidTransactionConfig(config: V1TransactionConfig) {
+  if (config.computeUnitLimit !== undefined) {
+    assertU32ConfigValue(config.computeUnitLimit, 'computeUnitLimit');
+  }
+  if (config.heapSize !== undefined) {
+    assertU32ConfigValue(config.heapSize, 'heapSize');
+  }
+  if (config.loadedAccountsDataSizeLimit !== undefined) {
+    assertU32ConfigValue(
+      config.loadedAccountsDataSizeLimit,
+      'loadedAccountsDataSizeLimit',
+    );
+  }
+  if (config.priorityFeeLamports !== undefined) {
+    assertU64ConfigValue(config.priorityFeeLamports, 'priorityFeeLamports');
+  }
 }
 
 function toSizeLimit(sizeLimit: number | undefined): TransactionV2SizeLimit {
