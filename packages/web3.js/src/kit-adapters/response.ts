@@ -701,7 +701,7 @@ function isVersion1Message(
   version: TransactionVersion | undefined,
   _message: TypedMessageSource,
 ): _message is TypedVersion1MessageSource {
-  return version === 1;
+  return version === 1 || version === 2;
 }
 
 function versionedMessageFromResponse(
@@ -1151,7 +1151,7 @@ export function normalizeTransactionVersion(
   const numericVersion =
     typeof version === 'bigint' ? Number(version) : version;
   assert(
-    numericVersion === 0 || numericVersion === 1,
+    numericVersion === 0 || numericVersion === 1 || numericVersion === 2,
     `Unsupported transaction version: ${String(version)}`,
   );
   return numericVersion;

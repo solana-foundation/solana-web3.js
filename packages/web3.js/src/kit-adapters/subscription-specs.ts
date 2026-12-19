@@ -131,7 +131,7 @@ export function buildBlockSubscriptionSpec(
       ...(config.maxSupportedTransactionVersion !== undefined
         ? {
             maxSupportedTransactionVersion:
-              config.maxSupportedTransactionVersion as 0 | 1,
+              config.maxSupportedTransactionVersion as 0 | 1 | 2,
           }
         : null),
       ...(config.rewards !== undefined ? {showRewards: config.rewards} : null),
