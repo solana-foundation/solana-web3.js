@@ -915,6 +915,25 @@ export type GetLatestBlockhashConfig = {
 /**
  * Configuration object for changing `getFeeForMessage` query behavior
  */
+/**
+ * Structural interface for a v2 transaction (such as `TransactionV2` from
+ * `@solana/web3.js-transaction-v2`) accepted by `Connection` RPC methods.
+ */
+export interface SerializableTransactionV2 {
+  readonly version: 2;
+  serialize(config?: {requireAllSignatures?: boolean}): Uint8Array;
+  serializeMessage(): Uint8Array;
+}
+
+/**
+ * Structural interface for a v2 message (or `TransactionV2`) that serializes
+ * to 0x82-prefixed v2 message wire bytes for `getFeeForMessage`.
+ */
+export interface SerializableMessageV2 {
+  readonly version: 2;
+  serializeMessage(): Uint8Array;
+}
+
 export type GetFeeForMessageConfig = {
   /** The level of commitment desired */
   commitment?: Commitment;
@@ -5002,14 +5021,18 @@ export class Connection
    * Fetch the fee for a message from the cluster, return with context
    */
   async getFeeForMessage(
-    message: VersionedMessage,
+    message: VersionedMessage | SerializableMessageV2,
     commitmentOrConfig?: Commitment | GetFeeForMessageConfig,
   ): Promise<ReturnType<GetFeeForMessageApi['getFeeForMessage']>> {
     const {commitment, config} =
       extractCommitmentFromConfig(commitmentOrConfig);
     const rpcCommitment = this._resolveCommitment(commitment);
     const minContextSlot = config?.minContextSlot;
-    const wireMessage = encodeBase64WireData(message.serialize()) as Parameters<
+    const serializedMessage =
+      'serializeMessage' in message
+        ? message.serializeMessage()
+        : message.serialize();
+    const wireMessage = encodeBase64WireData(serializedMessage) as Parameters<
       GetFeeForMessageApi['getFeeForMessage']
     >[0];
 
@@ -6455,7 +6478,7 @@ export class Connection
    */
 
   simulateTransaction(
-    transaction: VersionedTransaction,
+    transaction: VersionedTransaction | SerializableTransactionV2,
     config: SimulateTransactionConfig<'jsonParsed'> & {
       accounts: {encoding: 'jsonParsed'};
     },
@@ -6479,7 +6502,7 @@ export class Connection
    */
 
   simulateTransaction(
-    transaction: VersionedTransaction,
+    transaction: VersionedTransaction | SerializableTransactionV2,
     config?: SimulateTransactionConfig,
   ): Promise<RpcResponseAndContext<SimulatedTransactionResponse>>;
 
@@ -6488,7 +6511,7 @@ export class Connection
    */
 
   simulateTransaction(
-    transaction: VersionedTransaction,
+    transaction: VersionedTransaction | SerializableTransactionV2,
     config?: SimulateTransactionConfig<SimulateTransactionAccountsEncoding>,
   ): Promise<
     RpcResponseAndContext<
@@ -6501,7 +6524,11 @@ export class Connection
    */
 
   async simulateTransaction(
-    transactionOrMessage: VersionedTransaction | Transaction | Message,
+    transactionOrMessage:
+      | VersionedTransaction
+      | SerializableTransactionV2
+      | Transaction
+      | Message,
     configOrSigners?:
       | SimulateTransactionConfig<SimulateTransactionAccountsEncoding>
       | Array<TransactionPartialSigner>,
@@ -6515,13 +6542,22 @@ export class Connection
     let config: SimulateTransactionConfig<SimulateTransactionAccountsEncoding>;
     let useLegacySimulationError = false;
 
-    if ('message' in transactionOrMessage) {
-      const versionedTx = transactionOrMessage;
-      const wireTransaction = versionedTx.serialize();
-      encodedTransaction = encodeBase64WireData(wireTransaction);
+    if (
+      ('version' in transactionOrMessage &&
+        transactionOrMessage.version === 2) ||
+      'message' in transactionOrMessage
+    ) {
       if (Array.isArray(configOrSigners) || includeAccounts !== undefined) {
         throw new Error('Invalid arguments');
       }
+
+      const wireTransaction =
+        'version' in transactionOrMessage && transactionOrMessage.version === 2
+          ? transactionOrMessage.serialize({
+              requireAllSignatures: Boolean(configOrSigners?.sigVerify),
+            })
+          : transactionOrMessage.serialize();
+      encodedTransaction = encodeBase64WireData(wireTransaction);
 
       config = {
         ...configOrSigners,
@@ -6704,7 +6740,7 @@ export class Connection
    */
 
   sendTransaction(
-    transaction: VersionedTransaction,
+    transaction: VersionedTransaction | SerializableTransactionV2,
     options?: SendOptions,
   ): Promise<TransactionSignature>;
 
@@ -6713,7 +6749,7 @@ export class Connection
    */
 
   async sendTransaction(
-    transaction: VersionedTransaction | Transaction,
+    transaction: VersionedTransaction | SerializableTransactionV2 | Transaction,
     signersOrOptions?: Array<TransactionPartialSigner> | SendOptions,
     options?: SendOptions,
   ): Promise<TransactionSignature> {

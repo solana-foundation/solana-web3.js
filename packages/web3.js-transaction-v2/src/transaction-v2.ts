@@ -137,6 +137,11 @@ export class TransactionV2 {
     this.#recentBlockhash = opts?.recentBlockhash;
   }
 
+  /** Transaction version number (always 2) */
+  get version(): 2 {
+    return 2;
+  }
+
   /** Maximum size in bytes of the serialized transaction */
   get sizeLimit(): TransactionV2SizeLimit {
     return this.#sizeLimit;
