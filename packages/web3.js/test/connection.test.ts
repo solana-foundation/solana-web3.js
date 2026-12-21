@@ -5863,7 +5863,24 @@ describe('Connection', function () {
         expect(responses).to.eql([null, null, null, null]);
       });
 
-      it('rejects a v2 transaction returned by getTransaction as an unsupported version', async () => {
+      const v2TransactionError =
+        "Unsupported transaction version: 2. A version 2 transaction can only be read as wire bytes: request the 'base64' encoding, with 'full' transaction details for a block";
+      const v2WireTransaction = ['ggEAAA==', 'base64'];
+      const v2JsonTransaction = {
+        message: {
+          accountKeys: [PublicKey.default.toBase58()],
+          header: {
+            numReadonlySignedAccounts: 0,
+            numReadonlyUnsignedAccounts: 0,
+            numRequiredSignatures: 1,
+          },
+          instructions: [],
+          recentBlockhash: SAMPLE_BLOCKHASH,
+        },
+        signatures: [{scheme: 'ed25519', signature: '00'.repeat(64)}],
+      };
+
+      it('rejects a v2 transaction returned by getTransaction with the json encoding', async () => {
         await mockRpcResponse({
           method: 'getTransaction',
           params: [
@@ -5874,19 +5891,7 @@ describe('Connection', function () {
             blockTime: null,
             meta: null,
             slot: 3,
-            transaction: {
-              message: {
-                accountKeys: [PublicKey.default.toBase58()],
-                header: {
-                  numReadonlySignedAccounts: 0,
-                  numReadonlyUnsignedAccounts: 0,
-                  numRequiredSignatures: 1,
-                },
-                instructions: [],
-                recentBlockhash: SAMPLE_BLOCKHASH,
-              },
-              signatures: [SAMPLE_TRANSACTION_ID],
-            },
+            transaction: v2JsonTransaction,
             version: 2,
           },
         });
@@ -5896,9 +5901,116 @@ describe('Connection', function () {
           {maxSupportedTransactionVersion: 255},
         );
 
-        await expect(responsePromise).rejects.toThrow(
-          'Unsupported transaction version: 2',
+        await expect(responsePromise).rejects.toThrow(v2TransactionError);
+      });
+
+      it('rejects a v2 transaction returned by getParsedTransaction', async () => {
+        await mockRpcResponse({
+          method: 'getTransaction',
+          params: [
+            SAMPLE_TRANSACTION_ID,
+            {
+              commitment: 'confirmed',
+              encoding: 'jsonParsed',
+              maxSupportedTransactionVersion: 2,
+            },
+          ],
+          value: {
+            blockTime: null,
+            meta: null,
+            slot: 3,
+            transaction: {
+              ...v2JsonTransaction,
+              message: {
+                ...v2JsonTransaction.message,
+                accountKeys: [
+                  {
+                    pubkey: PublicKey.default.toBase58(),
+                    signer: true,
+                    source: 'transaction',
+                    writable: true,
+                  },
+                ],
+              },
+            },
+            version: 2,
+          },
+        });
+
+        const responsePromise = connection.getParsedTransaction(
+          SAMPLE_TRANSACTION_ID,
+          {maxSupportedTransactionVersion: 2},
         );
+
+        await expect(responsePromise).rejects.toThrow(v2TransactionError);
+      });
+
+      it('returns a v2 transaction from getTransaction with the base64 encoding', async () => {
+        await mockRpcResponse({
+          method: 'getTransaction',
+          params: [
+            SAMPLE_TRANSACTION_ID,
+            {
+              commitment: 'confirmed',
+              encoding: 'base64',
+              maxSupportedTransactionVersion: 2,
+            },
+          ],
+          value: {
+            blockTime: null,
+            meta: null,
+            slot: 3,
+            transaction: v2WireTransaction,
+            version: 2,
+          },
+        });
+
+        const response = await connection.getTransaction(
+          SAMPLE_TRANSACTION_ID,
+          {encoding: 'base64', maxSupportedTransactionVersion: 2},
+        );
+
+        expect(response).to.eql({
+          blockTime: null,
+          meta: null,
+          slot: 3n,
+          transaction: v2WireTransaction,
+          version: 2,
+        });
+      });
+
+      it('returns a v2 transaction from getBlock with the base64 encoding', async () => {
+        await mockRpcResponse({
+          method: 'getBlock',
+          params: [
+            1,
+            {
+              commitment: 'confirmed',
+              encoding: 'base64',
+              maxSupportedTransactionVersion: 2,
+            },
+          ],
+          value: {
+            blockHeight: 0,
+            blockTime: null,
+            blockhash: SAMPLE_BLOCKHASH,
+            parentSlot: 0,
+            previousBlockhash: SAMPLE_BLOCKHASH,
+            transactions: [
+              {meta: null, transaction: v2WireTransaction, version: 2},
+            ],
+          },
+        });
+
+        const block = await connection.getBlock(1, {
+          encoding: 'base64',
+          maxSupportedTransactionVersion: 2,
+        });
+
+        invariant(block !== null);
+        expect(block.transactions).to.eql([
+          {meta: null, transaction: v2WireTransaction, version: 2},
+        ]);
       });
 
       it('passes transaction IDs through as the before and until bounds of getSignaturesForAddress', async () => {

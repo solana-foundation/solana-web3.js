@@ -1,14 +1,23 @@
 import {describe, expect, it} from 'vitest';
 
+import {mapBlockNotificationBlock} from '../../src/kit-adapters/block-notifications';
 import {
   mapBlockBase,
   mapRpcParsedInnerInstructions,
   mapSimulatedTransactionResponseValue,
+  mapTypedAccountsModeBlockTransactions,
+  mapTypedEncodedBlockTransaction,
+  mapTypedEncodedTransactionResponse,
+  mapTypedFullBlockTransaction,
+  mapTypedParsedBlockTransaction,
   mapTypedParsedTransactionResponse,
   mapTypedTransactionResponse,
 } from '../../src/kit-adapters/response';
 
 const ADDRESS = '11111111111111111111111111111111';
+const VERSION_2_ERROR =
+  "Unsupported transaction version: 2. A version 2 transaction can only be read as wire bytes: request the 'base64' encoding, with 'full' transaction details for a block";
+const WIRE_TRANSACTION = ['ggEAAA==', 'base64'] as const;
 
 function createMeta() {
   return {
@@ -97,7 +106,7 @@ describe('Kit response adapters', () => {
 
     // Act & Assert
     expect(() => mapTypedTransactionResponse(response)).to.throw(
-      'Unsupported transaction version: 2',
+      VERSION_2_ERROR,
     );
     expect(() =>
       mapTypedParsedTransactionResponse(
@@ -105,7 +114,151 @@ describe('Kit response adapters', () => {
           typeof mapTypedParsedTransactionResponse
         >[0],
       ),
-    ).to.throw('Unsupported transaction version: 2');
+    ).to.throw(VERSION_2_ERROR);
+    expect(() =>
+      mapTypedTransactionResponse({
+        ...response,
+        version: 3n,
+      } as unknown as Parameters<typeof mapTypedTransactionResponse>[0]),
+    ).to.throw(/^Unsupported transaction version: 3$/);
+    expect(() =>
+      mapTypedEncodedTransactionResponse({
+        ...response,
+        transaction: WIRE_TRANSACTION,
+        version: 3n,
+      } as unknown as Parameters<typeof mapTypedEncodedTransactionResponse>[0]),
+    ).to.throw(/^Unsupported transaction version: 3$/);
+  });
+
+  it('should map a version 2 transaction in base64 transaction and block responses', () => {
+    const response = {
+      blockTime: null,
+      meta: createMeta(),
+      slot: 1n,
+      transaction: WIRE_TRANSACTION,
+      version: 2n,
+    } as unknown as Parameters<typeof mapTypedEncodedTransactionResponse>[0];
+
+    const transaction = mapTypedEncodedTransactionResponse(response);
+    const blockTransaction = mapTypedEncodedBlockTransaction(
+      response as unknown as Parameters<
+        typeof mapTypedEncodedBlockTransaction
+      >[0],
+    );
+
+    expect(transaction).to.include({slot: 1n, version: 2});
+    expect(transaction.transaction).to.equal(WIRE_TRANSACTION);
+    expect(blockTransaction).to.include({version: 2});
+    expect(blockTransaction.transaction).to.equal(WIRE_TRANSACTION);
+  });
+
+  it('should reject a version 2 transaction in json, jsonParsed and accounts block responses', () => {
+    const transaction = {
+      meta: null,
+      transaction: {
+        accountKeys: [],
+        message: {
+          accountKeys: [ADDRESS],
+          header: {
+            numReadonlySignedAccounts: 0,
+            numReadonlyUnsignedAccounts: 0,
+            numRequiredSignatures: 1,
+          },
+          instructions: [],
+          recentBlockhash: ADDRESS,
+        },
+        signatures: [{scheme: 'ed25519', signature: '00'}],
+      },
+      version: 2,
+    };
+
+    expect(() =>
+      mapTypedFullBlockTransaction(
+        transaction as unknown as Parameters<
+          typeof mapTypedFullBlockTransaction
+        >[0],
+      ),
+    ).to.throw(VERSION_2_ERROR);
+    expect(() =>
+      mapTypedParsedBlockTransaction(
+        transaction as unknown as Parameters<
+          typeof mapTypedParsedBlockTransaction
+        >[0],
+      ),
+    ).to.throw(VERSION_2_ERROR);
+    expect(() =>
+      mapTypedAccountsModeBlockTransactions([
+        transaction,
+      ] as unknown as Parameters<
+        typeof mapTypedAccountsModeBlockTransactions
+      >[0]),
+    ).to.throw(VERSION_2_ERROR);
+  });
+
+  it('should map a version 2 transaction only in base64 and base58 block notifications', () => {
+    const block = {
+      blockHeight: 1n,
+      blockTime: null,
+      blockhash: ADDRESS,
+      parentSlot: 0n,
+      previousBlockhash: ADDRESS,
+    };
+    const meta = {
+      err: null,
+      fee: 5000n,
+      innerInstructions: [],
+      logMessages: [],
+      postBalances: [1n],
+      preBalances: [2n],
+    };
+
+    const result = mapBlockNotificationBlock(
+      {
+        ...block,
+        transactions: ['legacy', 0n, 1n, 2n].map(version => ({
+          meta,
+          transaction: WIRE_TRANSACTION,
+          version,
+        })),
+      },
+      {encoding: 'base64'},
+    );
+
+    expect(result).to.have.nested.property('transactions[0].version', 'legacy');
+    expect(result).to.have.nested.property('transactions[1].version', 0);
+    expect(result).to.have.nested.property('transactions[2].version', 1);
+    expect(result).to.have.nested.property('transactions[3].version', 2);
+    expect(result).to.have.nested.property(
+      'transactions[3].transaction',
+      WIRE_TRANSACTION,
+    );
+    expect(
+      mapBlockNotificationBlock(
+        {
+          ...block,
+          transactions: [{meta, transaction: ['3', 'base58'], version: 2n}],
+        },
+        {encoding: 'base58'},
+      ),
+    ).to.have.nested.property('transactions[0].version', 2);
+    expect(() =>
+      mapBlockNotificationBlock(
+        {
+          ...block,
+          transactions: [
+            {
+              meta,
+              transaction: {
+                message: {accountKeys: [ADDRESS]},
+                signatures: [{scheme: 'ed25519', signature: '00'}],
+              },
+              version: 2n,
+            },
+          ],
+        },
+        {encoding: 'json'},
+      ),
+    ).to.throw(VERSION_2_ERROR);
   });
 
   it('should preserve stack heights in parsed transaction paths', () => {
