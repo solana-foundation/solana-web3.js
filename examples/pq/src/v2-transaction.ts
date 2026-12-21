@@ -40,37 +40,46 @@ await airdrop(payer.signerAddress);
 await airdrop(cosigner.signerAddress);
 await airdrop(owner.publicKey);
 
-// A v2 message has the format of a v1 message and carries its resource limits
-// itself: without `computeUnitLimit` and `loadedAccountsDataSizeLimit` the
-// transaction is budgeted zero compute units and zero bytes of loaded account
-// data, and fails. `priorityFeeLamports` is a flat priority fee for the whole
-// transaction rather than a price per compute unit.
 const {blockhash, lastValidBlockHeight} = await connection.getLatestBlockhash();
 const transaction = new TransactionV2({
   feePayer: payer.signerAddress,
   recentBlockhash: blockhash,
-})
-  .add(
-    SystemProgram.transfer({
-      fromPubkey: payer.signerAddress,
-      lamports: 1_000_000n,
-      toPubkey: recipient.publicKey,
-    }),
-    SystemProgram.transfer({
-      fromPubkey: cosigner.signerAddress,
-      lamports: 2_000_000n,
-      toPubkey: recipient.publicKey,
-    }),
-    SystemProgram.transfer({
-      fromPubkey: owner.publicKey,
-      lamports: 3_000_000n,
-      toPubkey: recipient.publicKey,
-    }),
-    getAddMemoInstruction({memo: 'web3.js txn v2 experiment'}),
-  )
-  .setComputeUnitLimit(50_000)
-  .setLoadedAccountsDataSizeLimit(128 * 1024)
-  .setPriorityFeeLamports(1_000n);
+}).add(
+  SystemProgram.transfer({
+    fromPubkey: payer.signerAddress,
+    lamports: 1_000_000n,
+    toPubkey: recipient.publicKey,
+  }),
+  SystemProgram.transfer({
+    fromPubkey: cosigner.signerAddress,
+    lamports: 2_000_000n,
+    toPubkey: recipient.publicKey,
+  }),
+  SystemProgram.transfer({
+    fromPubkey: owner.publicKey,
+    lamports: 3_000_000n,
+    toPubkey: recipient.publicKey,
+  }),
+  getAddMemoInstruction({memo: 'web3.js txn v2 experiment'}),
+);
+
+// A v2 message has the format of a v1 message and carries its resource limits
+// itself: without a compute unit limit and a loaded accounts data size limit
+// the transaction is budgeted zero compute units and zero bytes of loaded
+// account data, and fails. Estimating simulates the transaction, which needs
+// no signatures, and sets both limits from what the simulation used.
+await transaction.estimateAndSetResourceLimits(connection);
+const {computeUnitLimit, loadedAccountsDataSizeLimit} =
+  transaction.message.transactionConfig ?? {};
+assert.ok(computeUnitLimit);
+assert.ok(loadedAccountsDataSizeLimit);
+console.log(
+  `Estimated limits: ${computeUnitLimit} compute units, ${loadedAccountsDataSizeLimit} bytes of loaded account data`,
+);
+
+// The priority fee is a flat fee in lamports for the whole transaction rather
+// than a price per compute unit.
+transaction.setPriorityFeeLamports(1_000n);
 
 // Each ML-DSA-44 signature travels with its 1,312-byte public key and is
 // 2,420 bytes itself, so two of them need more than the 4,096 bytes a v1

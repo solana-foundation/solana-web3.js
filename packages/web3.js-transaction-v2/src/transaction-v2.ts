@@ -14,6 +14,7 @@ import {
   getTypedSignatureLength,
   ML_DSA_44_SIGNATURE_SCHEME,
   type ReadonlyUint8Array,
+  type ResourceLimitsEstimate,
   setTransactionMessageConfig,
   type SimulateTransactionApi,
   type Slot,
@@ -58,6 +59,7 @@ const V2_VERSION_BYTE = 0x82;
 const ED25519_SIGNATURE_LENGTH = 64;
 const MAX_U32 = 0xffff_ffff;
 const MAX_U64 = 0xffff_ffff_ffff_ffffn;
+const MAX_COMPUTE_UNIT_LIMIT = 1_400_000;
 
 const MESSAGE_DECODER = getCompiledTransactionMessageDecoder();
 const TRANSACTION_ID_PREFIX = new TextEncoder().encode('solana-tx-message-v1');
@@ -273,9 +275,10 @@ export class TransactionV2 {
   }
 
   /**
-   * Set the total priority fee in lamports paid for the whole transaction,
-   * not a price per compute unit, or unset it with `undefined`, keeping the
-   * other config values. A transaction without one pays no priority fee.
+   * Set the priority fee, a total in lamports for the whole transaction
+   * rather than a price per compute unit, or unset it with `undefined`,
+   * keeping the other config values. A transaction without one pays no
+   * priority fee.
    *
    * Throws, leaving the transaction unchanged, unless the fee is a bigint
    * from 0 to 2^64 - 1.
@@ -297,36 +300,42 @@ export class TransactionV2 {
 
   /**
    * Estimate the compute unit limit and loaded accounts data size limit by
-   * simulating the transaction over RPC, and set them in the config.
+   * simulating the transaction over RPC, and set them in the config. The RPC
+   * must support v2 transactions.
    *
-   * A limit that is unset or 0, the provisory value, is replaced by its
-   * estimate, as is a compute unit limit of 1,400,000, the maximum. Any other
-   * limit is kept, as are the other config values, and when both limits are
-   * kept the RPC is not called and the transaction is left as it is. Kit's
-   * estimator simulates with both limits at their maximum and without
-   * verifying signatures, replacing the blockhash unless the first
-   * instruction advances a durable nonce, so the transaction needs no
-   * signatures. The RPC must support v2 transactions.
+   * A limit that is unset, 0 (the provisory value) or, for compute units,
+   * 1,400,000 (the maximum) is replaced by its estimate. Any other limit is
+   * kept, as are the other config values, and when both limits are kept the
+   * RPC is not called. The compute unit limit is the compute units the
+   * simulation consumed plus headroom; the loaded accounts data size limit is
+   * the size the simulation loaded.
    *
-   * Like any change to the message bytes, a change to the config discards
-   * every signature, so estimate before signing.
+   * The simulation does not verify signatures, so the transaction needs none,
+   * and a change to the config discards them: estimate before signing.
    *
    * Throws until the fee payer and recent blockhash are set, and when the
    * transaction changes before the simulation completes. Throws before
-   * simulating when a config value breaks the rule of its setter, such as
-   * {@link TransactionV2.setHeapSize}, which a transaction read with
-   * {@link TransactionV2.from} may carry. Kit's errors, such as for a failed
-   * simulation or a message Kit cannot compile, propagate.
+   * simulating when the config holds a value its setter would reject, as a
+   * transaction read with {@link TransactionV2.from} may. Kit's errors, such
+   * as for a failed simulation, propagate.
    *
    * @param client A Kit client with an `rpc`, such as a web3.js `Connection`
-   * @param config Options passed to `simulateTransaction`; `abortSignal`
-   * cancels the request
+   * @param config `commitment` and `minContextSlot` are passed to
+   * `simulateTransaction`, and `abortSignal` cancels the request
+   * @param config.getComputeUnitLimitFromEstimate Returns the compute unit
+   * limit for the compute units the simulation consumed; its result is
+   * rounded up and capped at 1,400,000. By default it adds the greater of 300
+   * compute units and a margin that falls linearly from 10% to 2% at 500,000
+   * compute units and above.
    */
   async estimateAndSetResourceLimits(
     client: ClientWithRpc<SimulateTransactionApi>,
     config?: {
       abortSignal?: AbortSignal;
       commitment?: Commitment;
+      getComputeUnitLimitFromEstimate?: (
+        estimatedComputeUnits: number,
+      ) => number;
       minContextSlot?: Slot;
     },
   ): Promise<this> {
@@ -338,9 +347,30 @@ export class TransactionV2 {
       MESSAGE_DECODER.decode(message.bytes) as V2CompiledTransactionMessage &
         CompiledTransactionMessageWithLifetime,
     );
+    const {
+      getComputeUnitLimitFromEstimate = getDefaultComputeUnitLimitFromEstimate,
+      ...simulateConfig
+    } = config ?? {};
+    const estimateResourceLimits = estimateResourceLimitsFactory({
+      rpc: client.rpc,
+    });
     const estimated = await estimateAndSetResourceLimitsFactory(
-      estimateResourceLimitsFactory({rpc: client.rpc}),
-    )(kitMessage, config);
+      async (transactionMessage, estimateConfig) => {
+        const estimate = await estimateResourceLimits(
+          transactionMessage,
+          estimateConfig,
+        );
+        return {
+          ...estimate,
+          computeUnitLimit: Math.min(
+            MAX_COMPUTE_UNIT_LIMIT,
+            Math.ceil(
+              getComputeUnitLimitFromEstimate(estimate.computeUnitLimit),
+            ),
+          ),
+        } as ResourceLimitsEstimate<typeof transactionMessage>;
+      },
+    )(kitMessage, simulateConfig);
     this.#assertUnchanged(
       message,
       'Transaction changed while its resource limits were being estimated',
@@ -596,9 +626,9 @@ export class TransactionV2 {
   }
 
   /**
-   * Throws `error` if the message is no longer `message`, so signatures made
-   * over it, or limits estimated for it, while awaiting are not stored against
-   * a different message.
+   * Throws `error` if the message is no longer `message`, so a signature or
+   * estimate made over it while awaiting is not stored against a different
+   * message.
    */
   #assertUnchanged(
     message: SignableMessage,
@@ -702,6 +732,21 @@ async function signTyped(
   );
   assertEd25519Signature(signature);
   return {scheme: 'ed25519', signature};
+}
+
+/**
+ * Returns `estimatedComputeUnits` plus the headroom that
+ * `@solana/kit-plugin-rpc` applies by default.
+ */
+function getDefaultComputeUnitLimitFromEstimate(
+  estimatedComputeUnits: number,
+): number {
+  const progress = Math.min(estimatedComputeUnits / 500_000, 1);
+  const margin = 0.1 - 0.08 * progress;
+  return (
+    estimatedComputeUnits +
+    Math.max(300, Math.ceil(estimatedComputeUnits * margin))
+  );
 }
 
 function toSizeLimit(sizeLimit: number | undefined): TransactionV2SizeLimit {

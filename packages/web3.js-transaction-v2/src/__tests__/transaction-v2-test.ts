@@ -1826,7 +1826,7 @@ describe('TransactionV2', () => {
       expect(decoded.serialize()).toEqual(wire);
     });
 
-    it('sets a value on a transaction read with from whose other values it would reject', async () => {
+    it('sets a value beside a parsed config value its setter would reject', async () => {
       const decoded = await parsedWithConfig({heapSize: 1000});
 
       decoded.setComputeUnitLimit(300_000).setPriorityFeeLamports(5_000n);
@@ -1841,7 +1841,7 @@ describe('TransactionV2', () => {
 
   describe('estimateAndSetResourceLimits', () => {
     const ESTIMATED = {
-      computeUnitLimit: 1234,
+      computeUnitLimit: 1534,
       loadedAccountsDataSizeLimit: 5678,
     };
 
@@ -1919,7 +1919,7 @@ describe('TransactionV2', () => {
       ],
       [
         {loadedAccountsDataSizeLimit: 100_000},
-        {computeUnitLimit: 1234, loadedAccountsDataSizeLimit: 100_000},
+        {computeUnitLimit: 1534, loadedAccountsDataSizeLimit: 100_000},
       ],
       [{computeUnitLimit: 0, loadedAccountsDataSizeLimit: 0}, ESTIMATED],
       [
@@ -1949,7 +1949,94 @@ describe('TransactionV2', () => {
       expect(transaction.message.transactionConfig).toEqual(config);
     });
 
-    it('rejects a config read with from that a setter would reject, without simulating', async () => {
+    it.each([
+      [0, 300],
+      [1234, 1534],
+      [3000, 3300],
+      [100_000, 108_400],
+      [1_000_000, 1_020_001],
+      [1_390_000, 1_400_000],
+    ])(
+      'turns %d consumed compute units into a compute unit limit of %d',
+      async (unitsConsumed, computeUnitLimit) => {
+        const {client} = fakeClient({unitsConsumed: BigInt(unitsConsumed)});
+        const transaction = unsignedTransfer();
+
+        await transaction.estimateAndSetResourceLimits(client);
+
+        expect(transaction.message.transactionConfig).toEqual({
+          computeUnitLimit,
+          loadedAccountsDataSizeLimit: 5678,
+        });
+      },
+    );
+
+    it.each<[string, (estimatedComputeUnits: number) => number, number]>([
+      ['the estimate', units => units, 1234],
+      ['a fraction, rounded up', units => units * 1.5 + 0.1, 1852],
+      ['more than the maximum, capped', () => 2_000_000, 1_400_000],
+    ])(
+      'sets the compute unit limit getComputeUnitLimitFromEstimate returns: %s',
+      async (_, getComputeUnitLimitFromEstimate, computeUnitLimit) => {
+        const {client} = fakeClient();
+        const transaction = unsignedTransfer();
+
+        await transaction.estimateAndSetResourceLimits(client, {
+          getComputeUnitLimitFromEstimate,
+        });
+
+        expect(transaction.message.transactionConfig).toEqual({
+          computeUnitLimit,
+          loadedAccountsDataSizeLimit: 5678,
+        });
+      },
+    );
+
+    it('passes the consumed compute units to getComputeUnitLimitFromEstimate', async () => {
+      const {client} = fakeClient();
+      const getComputeUnitLimitFromEstimate = vi.fn(() => 2000);
+
+      await unsignedTransfer().estimateAndSetResourceLimits(client, {
+        getComputeUnitLimitFromEstimate,
+      });
+
+      expect(getComputeUnitLimitFromEstimate).toHaveBeenCalledExactlyOnceWith(
+        1234,
+      );
+    });
+
+    it('keeps an explicit compute unit limit whatever getComputeUnitLimitFromEstimate returns', async () => {
+      const {client} = fakeClient();
+      const transaction = unsignedTransfer().setComputeUnitLimit(300_000);
+
+      await transaction.estimateAndSetResourceLimits(client, {
+        getComputeUnitLimitFromEstimate: () => 2000,
+      });
+
+      expect(transaction.message.transactionConfig).toEqual({
+        computeUnitLimit: 300_000,
+        loadedAccountsDataSizeLimit: 5678,
+      });
+    });
+
+    it('rejects an invalid compute unit limit from getComputeUnitLimitFromEstimate', async () => {
+      const {client} = fakeClient();
+      const transaction = unsignedTransfer();
+
+      await expect(
+        transaction.estimateAndSetResourceLimits(client, {
+          getComputeUnitLimitFromEstimate: () => NaN,
+        }),
+      ).rejects.toSatisfy(error =>
+        isSolanaError(
+          error,
+          SOLANA_ERROR__TRANSACTION__COMPUTE_UNIT_LIMIT_OUT_OF_RANGE,
+        ),
+      );
+      expect(transaction.message.transactionConfig).toBeUndefined();
+    });
+
+    it('rejects a parsed config value its setter would reject, without simulating', async () => {
       const {client, simulateTransaction} = fakeClient();
       const decoded = await parsedWithConfig({heapSize: 1000});
 
@@ -1981,6 +2068,7 @@ describe('TransactionV2', () => {
       await unsignedTransfer().estimateAndSetResourceLimits(client, {
         abortSignal,
         commitment: 'processed',
+        getComputeUnitLimitFromEstimate: units => units,
         minContextSlot: 42n,
       });
 
