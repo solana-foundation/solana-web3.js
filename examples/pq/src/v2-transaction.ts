@@ -105,6 +105,21 @@ assert.equal(transactionId, transaction.id);
 const {value: status} = await connection.getSignatureStatus(transactionId);
 assert.equal(status?.err, null);
 
+// The RPC returns a v2 transaction as base64 wire bytes, which
+// `TransactionV2.from` parses with every typed signature intact.
+const response = await connection.getTransaction(transactionId, {
+  encoding: 'base64',
+  maxSupportedTransactionVersion: 2,
+});
+assert.ok(response);
+assert.equal(response.version, 2);
+const fetched = await TransactionV2.from(
+  Buffer.from(response.transaction[0], 'base64'),
+);
+assert.equal(fetched.id, transactionId);
+assert.ok(await fetched.verifySignatures());
+assert.deepEqual(fetched.serialize(), wireTransaction);
+
 const payerBalance = await connection.getBalance(payer.signerAddress);
 const recipientBalance = await connection.getBalance(recipient.publicKey);
 assert.equal(recipientBalance, 6_000_000n);
