@@ -1,16 +1,27 @@
 import {blake3} from '@noble/hashes/blake3';
 import {
+  type ClientWithRpc,
+  isSolanaError,
+  type SimulateTransactionApi,
+  SOLANA_ERROR__TRANSACTION__COMPUTE_UNIT_LIMIT_OUT_OF_RANGE,
+  SOLANA_ERROR__TRANSACTION__FAILED_WHEN_SIMULATING_TO_ESTIMATE_RESOURCE_LIMITS,
+  SOLANA_ERROR__TRANSACTION__INVALID_HEAP_SIZE,
+  type SolanaErrorCode,
+} from '@solana/kit';
+import {
   type Blockhash,
+  type Connection,
   Keypair,
   MessageV1,
   PublicKey,
   SystemProgram,
   TransactionInstruction,
   TransactionMessage,
+  type V1TransactionConfig,
   VersionedTransaction,
 } from '@solana/web3.js';
 import {ML_DSA_44} from '@solana/web3.js-signature-schemes';
-import {beforeAll, describe, expect, it} from 'vitest';
+import {beforeAll, describe, expect, expectTypeOf, it, vi} from 'vitest';
 
 import {
   DEFAULT_TRANSACTION_V2_SIZE_LIMIT,
@@ -571,7 +582,10 @@ describe('TransactionV2', () => {
           ],
           payerKey: ed25519Payer.publicKey,
           recentBlockhash: RECENT_BLOCKHASH,
-          transactionConfig: {computeUnitLimit: 300_000},
+          transactionConfig: {
+            computeUnitLimit: 1_400_000,
+            loadedAccountsDataSizeLimit: 100_000,
+          },
         });
         // Swap the two writable accounts so they appear in the reverse of
         // the order compilation assigns.
@@ -652,6 +666,31 @@ describe('TransactionV2', () => {
           null,
           null,
         ]);
+      });
+
+      it('keeps its bytes and signatures when the estimate leaves the config unchanged', async () => {
+        const decoded = await TransactionV2.from(wire);
+        const send = vi.fn(() =>
+          Promise.resolve({
+            context: {slot: 1n},
+            value: {
+              accounts: null,
+              err: null,
+              loadedAccountsDataSize: 5678,
+              logs: [],
+              returnData: null,
+              unitsConsumed: 1_400_000n,
+            },
+          }),
+        );
+        const simulateTransaction = vi.fn(() => ({send}));
+
+        await decoded.estimateAndSetResourceLimits({
+          rpc: {simulateTransaction},
+        } as unknown as ClientWithRpc<SimulateTransactionApi>);
+
+        expect(simulateTransaction).toHaveBeenCalledOnce();
+        expect(decoded.serialize()).toEqual(wire);
       });
 
       it('co-signs the original message bytes', async () => {
@@ -1532,5 +1571,329 @@ describe('TransactionV2', () => {
         ).rejects.toThrow(message);
       },
     );
+  });
+
+  describe('setConfig', () => {
+    it.each<[string, V1TransactionConfig, SolanaErrorCode]>([
+      [
+        'a NaN compute unit limit',
+        {computeUnitLimit: NaN},
+        SOLANA_ERROR__TRANSACTION__COMPUTE_UNIT_LIMIT_OUT_OF_RANGE,
+      ],
+      [
+        'a fractional compute unit limit',
+        {computeUnitLimit: 1.5},
+        SOLANA_ERROR__TRANSACTION__COMPUTE_UNIT_LIMIT_OUT_OF_RANGE,
+      ],
+      [
+        'a negative compute unit limit',
+        {computeUnitLimit: -1},
+        SOLANA_ERROR__TRANSACTION__COMPUTE_UNIT_LIMIT_OUT_OF_RANGE,
+      ],
+      [
+        'a compute unit limit over 1,400,000',
+        {computeUnitLimit: 1_400_001},
+        SOLANA_ERROR__TRANSACTION__COMPUTE_UNIT_LIMIT_OUT_OF_RANGE,
+      ],
+      [
+        'a heap size under 32 KiB',
+        {heapSize: 16 * 1024},
+        SOLANA_ERROR__TRANSACTION__INVALID_HEAP_SIZE,
+      ],
+      [
+        'a heap size that is not a whole number of KiB',
+        {heapSize: 32 * 1024 + 512},
+        SOLANA_ERROR__TRANSACTION__INVALID_HEAP_SIZE,
+      ],
+    ])('rejects %s with Kit’s error', (_, config, code) => {
+      const transaction = new TransactionV2();
+
+      expect(() => transaction.setConfig(config)).toThrow(
+        expect.toSatisfy(error => isSolanaError(error, code)),
+      );
+    });
+
+    it.each([NaN, 1.5, -1, 2 ** 32])(
+      'rejects a loaded accounts data size limit of %d',
+      loadedAccountsDataSizeLimit => {
+        expect(() =>
+          new TransactionV2().setConfig({loadedAccountsDataSizeLimit}),
+        ).toThrow(
+          `loadedAccountsDataSizeLimit must be an integer from 0 to 4294967295 but found ${loadedAccountsDataSizeLimit}`,
+        );
+      },
+    );
+
+    it.each([-1n, 2n ** 64n, 5_000])(
+      'rejects a priority fee of %s',
+      priorityFeeLamports => {
+        expect(() =>
+          new TransactionV2().setConfig({
+            priorityFeeLamports: priorityFeeLamports as bigint,
+          }),
+        ).toThrow(
+          `priorityFeeLamports must be a bigint from 0 to 18446744073709551615 but found ${priorityFeeLamports}`,
+        );
+      },
+    );
+
+    it.each([
+      {computeUnitLimit: 0, loadedAccountsDataSizeLimit: 0},
+      {
+        computeUnitLimit: 1_400_000,
+        heapSize: 256 * 1024,
+        loadedAccountsDataSizeLimit: 2 ** 32 - 1,
+        priorityFeeLamports: 2n ** 64n - 1n,
+      },
+    ])('accepts %o', config => {
+      const transaction = new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).setConfig(config);
+
+      expect(transaction.message.transactionConfig).toEqual(config);
+    });
+
+    it('leaves the transaction unchanged when it throws', async () => {
+      const wire = (
+        await buildSigned(
+          ed25519Payer.publicKey,
+          [ed25519Payer],
+          transfer(ed25519Payer.publicKey),
+        )
+      ).serialize();
+      const decoded = await TransactionV2.from(wire);
+
+      expect(() => decoded.setConfig({computeUnitLimit: NaN})).toThrow();
+      expect(() =>
+        decoded.setConfig({loadedAccountsDataSizeLimit: NaN}),
+      ).toThrow();
+
+      expect(decoded.message.transactionConfig).toEqual({
+        computeUnitLimit: 300_000,
+      });
+      expect(decoded.serialize()).toEqual(wire);
+    });
+  });
+
+  describe('estimateAndSetResourceLimits', () => {
+    const ESTIMATED = {
+      computeUnitLimit: 1234,
+      loadedAccountsDataSizeLimit: 5678,
+    };
+
+    function fakeClient(
+      value: Record<string, unknown> = {},
+      gate?: Promise<void>,
+    ) {
+      const send = vi.fn(async (_: {abortSignal?: AbortSignal}) => {
+        await gate;
+        return {
+          context: {slot: 1n},
+          value: {
+            accounts: null,
+            err: null,
+            loadedAccountsDataSize: 5678,
+            logs: [],
+            returnData: null,
+            unitsConsumed: 1234n,
+            ...value,
+          },
+        };
+      });
+      const simulateTransaction = vi.fn(
+        (_wire: string, _config: Record<string, unknown>) => ({send}),
+      );
+      const client = {
+        rpc: {simulateTransaction},
+      } as unknown as ClientWithRpc<SimulateTransactionApi>;
+      return {client, send, simulateTransaction};
+    }
+
+    function unsigned() {
+      return new TransactionV2({
+        feePayer: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(transfer(ed25519Payer.publicKey));
+    }
+
+    it('accepts a Connection', () => {
+      expectTypeOf<Connection>().toExtend<
+        Parameters<TransactionV2['estimateAndSetResourceLimits']>[0]
+      >();
+    });
+
+    it('sets both limits from a simulation of the v2 transaction', async () => {
+      const {client, simulateTransaction} = fakeClient();
+      const transaction = unsigned().setConfig({
+        heapSize: 64 * 1024,
+        priorityFeeLamports: 5_000n,
+      });
+
+      expect(await transaction.estimateAndSetResourceLimits(client)).toBe(
+        transaction,
+      );
+
+      expect(transaction.message.transactionConfig).toEqual({
+        ...ESTIMATED,
+        heapSize: 64 * 1024,
+        priorityFeeLamports: 5_000n,
+      });
+      expect(simulateTransaction).toHaveBeenCalledOnce();
+      const [wire, options] = simulateTransaction.mock.calls[0]!;
+      expect(options).toEqual({
+        encoding: 'base64',
+        replaceRecentBlockhash: true,
+        sigVerify: false,
+      });
+      const bytes = Buffer.from(wire, 'base64');
+      expect(bytes[0]).toBe(0x82);
+      const simulated = await TransactionV2.from(bytes);
+      expect(simulated.message.transactionConfig).toEqual({
+        computeUnitLimit: 1_400_000,
+        heapSize: 64 * 1024,
+        loadedAccountsDataSizeLimit: 64 * 1024 * 1024,
+        priorityFeeLamports: 5_000n,
+      });
+    });
+
+    it.each([
+      [
+        {computeUnitLimit: 300_000},
+        {computeUnitLimit: 300_000, loadedAccountsDataSizeLimit: 5678},
+      ],
+      [
+        {loadedAccountsDataSizeLimit: 100_000},
+        {computeUnitLimit: 1234, loadedAccountsDataSizeLimit: 100_000},
+      ],
+      [{computeUnitLimit: 0, loadedAccountsDataSizeLimit: 0}, ESTIMATED],
+      [
+        {computeUnitLimit: 1_400_000, loadedAccountsDataSizeLimit: 0},
+        ESTIMATED,
+      ],
+    ])('turns a config of %o into %o', async (config, expected) => {
+      const {client} = fakeClient();
+      const transaction = unsigned().setConfig(config);
+
+      await transaction.estimateAndSetResourceLimits(client);
+
+      expect(transaction.message.transactionConfig).toEqual(expected);
+    });
+
+    it('does not simulate when both limits are explicit', async () => {
+      const {client, simulateTransaction} = fakeClient();
+      const config = {
+        computeUnitLimit: 300_000,
+        loadedAccountsDataSizeLimit: 100_000,
+      };
+      const transaction = unsigned().setConfig(config);
+
+      await transaction.estimateAndSetResourceLimits(client);
+
+      expect(simulateTransaction).not.toHaveBeenCalled();
+      expect(transaction.message.transactionConfig).toEqual(config);
+    });
+
+    it('rejects a config read with from that setConfig would reject, without simulating', async () => {
+      const {client, simulateTransaction} = fakeClient();
+      const messageBytes = MessageV1.compile({
+        instructions: [transfer(ed25519Payer.publicKey)],
+        payerKey: ed25519Payer.publicKey,
+        recentBlockhash: RECENT_BLOCKHASH,
+        transactionConfig: {heapSize: 1000},
+      }).serialize();
+      messageBytes[0] = 0x82;
+      const decoded = await TransactionV2.from(
+        concat(messageBytes, new Uint8Array(ED25519_ENTRY_LENGTH)),
+      );
+
+      await expect(
+        decoded.estimateAndSetResourceLimits(client),
+      ).rejects.toSatisfy(error =>
+        isSolanaError(error, SOLANA_ERROR__TRANSACTION__INVALID_HEAP_SIZE),
+      );
+      expect(simulateTransaction).not.toHaveBeenCalled();
+    });
+
+    it('passes its options to the simulation', async () => {
+      const {client, send, simulateTransaction} = fakeClient();
+      const abortSignal = new AbortController().signal;
+
+      await unsigned().estimateAndSetResourceLimits(client, {
+        abortSignal,
+        commitment: 'processed',
+        minContextSlot: 42n,
+      });
+
+      expect(simulateTransaction.mock.calls[0]![1]).toEqual({
+        commitment: 'processed',
+        encoding: 'base64',
+        minContextSlot: 42n,
+        replaceRecentBlockhash: true,
+        sigVerify: false,
+      });
+      expect(send).toHaveBeenCalledWith({abortSignal});
+    });
+
+    it('discards signatures when it changes the config', async () => {
+      const {client} = fakeClient();
+      const transaction = unsigned();
+      await transaction.sign(ed25519Payer);
+
+      await transaction.estimateAndSetResourceLimits(client);
+
+      expect(transaction.signatures[0]?.signature).toBeNull();
+    });
+
+    it('throws until the fee payer and recent blockhash are set', async () => {
+      const {client, simulateTransaction} = fakeClient();
+      const transaction = new TransactionV2().add(
+        transfer(ed25519Payer.publicKey),
+      );
+
+      await expect(
+        transaction.estimateAndSetResourceLimits(client),
+      ).rejects.toThrow('Transaction recentBlockhash required');
+      transaction.recentBlockhash = RECENT_BLOCKHASH;
+      await expect(
+        transaction.estimateAndSetResourceLimits(client),
+      ).rejects.toThrow('Transaction fee payer required');
+      expect(simulateTransaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the transaction changes during the simulation', async () => {
+      let release!: () => void;
+      const {client} = fakeClient(
+        {},
+        new Promise<void>(resolve => {
+          release = resolve;
+        }),
+      );
+      const transaction = unsigned();
+
+      const pending = transaction.estimateAndSetResourceLimits(client);
+      transaction.add(memo(ed25519Payer.publicKey));
+      release();
+
+      await expect(pending).rejects.toThrow(
+        'Transaction changed while its resource limits were being estimated',
+      );
+      expect(transaction.message.transactionConfig).toBeUndefined();
+    });
+
+    it('rejects with Kit’s error when the simulation fails', async () => {
+      const {client} = fakeClient({err: 'AccountNotFound'});
+      const transaction = unsigned();
+
+      await expect(
+        transaction.estimateAndSetResourceLimits(client),
+      ).rejects.toSatisfy(error =>
+        isSolanaError(
+          error,
+          SOLANA_ERROR__TRANSACTION__FAILED_WHEN_SIMULATING_TO_ESTIMATE_RESOURCE_LIMITS,
+        ),
+      );
+      expect(transaction.message.transactionConfig).toBeUndefined();
+    });
   });
 });

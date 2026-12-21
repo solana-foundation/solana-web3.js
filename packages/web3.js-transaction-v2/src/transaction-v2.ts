@@ -1,12 +1,23 @@
 import {blake3} from '@noble/hashes/blake3';
 import {
+  type ClientWithRpc,
+  type Commitment,
+  type CompiledTransactionMessageWithLifetime,
+  createTransactionMessage,
+  decompileTransactionMessage,
   ED25519_SIGNATURE_SCHEME,
   encodeTypedSignature,
+  estimateAndSetResourceLimitsFactory,
+  estimateResourceLimitsFactory,
   getBase16Decoder,
   getCompiledTransactionMessageDecoder,
   getTypedSignatureLength,
   ML_DSA_44_SIGNATURE_SCHEME,
   type ReadonlyUint8Array,
+  setTransactionMessageConfig,
+  type SimulateTransactionApi,
+  type Slot,
+  type V2CompiledTransactionMessage,
 } from '@solana/kit';
 import {
   type Blockhash,
@@ -45,6 +56,8 @@ const MAX_ACCOUNTS_PER_INSTRUCTION = 255;
 const V1_VERSION_BYTE = 0x81;
 const V2_VERSION_BYTE = 0x82;
 const ED25519_SIGNATURE_LENGTH = 64;
+const MAX_U32 = 0xffff_ffff;
+const MAX_U64 = 0xffff_ffff_ffff_ffffn;
 
 const MESSAGE_DECODER = getCompiledTransactionMessageDecoder();
 const TRANSACTION_ID_PREFIX = new TextEncoder().encode('solana-tx-message-v1');
@@ -237,10 +250,76 @@ export class TransactionV2 {
    * set before. A v1 or v2 transaction without a compute unit limit is
    * budgeted zero compute units, and one without a loaded accounts data size
    * limit zero bytes of loaded account data.
+   *
+   * Throws, leaving the transaction unchanged, for a value the message cannot
+   * carry as written. Kit's rules apply to `computeUnitLimit`, an integer from
+   * 0 to 1,400,000, and `heapSize`, a multiple of 1,024 from 32 KiB to 256 KiB,
+   * and Kit's `SolanaError` reports them. `loadedAccountsDataSizeLimit` must
+   * be an integer from 0 to 2^32 - 1 and `priorityFeeLamports` a bigint from
+   * 0 to 2^64 - 1.
    */
   setConfig(config: V1TransactionConfig | undefined): this {
+    const copy = config === undefined ? undefined : {...config};
+    if (copy !== undefined) {
+      assertValidConfig(copy);
+    }
     this.#invalidate();
-    this.#config = config === undefined ? undefined : {...config};
+    this.#config = copy;
+    return this;
+  }
+
+  /**
+   * Estimate the compute unit limit and loaded accounts data size limit by
+   * simulating the transaction over RPC, and set them in the config.
+   *
+   * A limit that is unset or 0, the provisory value, is replaced by its
+   * estimate, as is a compute unit limit of 1,400,000, the maximum. Any other
+   * limit is kept, as are the other config values, and when both limits are
+   * kept the RPC is not called and the transaction is left as it is. Kit's
+   * estimator simulates with both limits at their maximum and without
+   * verifying signatures, replacing the blockhash unless the first
+   * instruction advances a durable nonce, so the transaction needs no
+   * signatures. The RPC must support v2 transactions.
+   *
+   * Like {@link TransactionV2.setConfig}, a change to the config discards
+   * every signature, so estimate before signing.
+   *
+   * Throws until the fee payer and recent blockhash are set, before
+   * simulating when the config breaks a {@link TransactionV2.setConfig} rule,
+   * as one read with {@link TransactionV2.from} may, and when the transaction
+   * changes before the simulation completes. Kit's errors, such as for a
+   * failed simulation or a message Kit cannot compile, propagate.
+   *
+   * @param client A Kit client with an `rpc`, such as a web3.js `Connection`
+   * @param config Options passed to `simulateTransaction`; `abortSignal`
+   * cancels the request
+   */
+  async estimateAndSetResourceLimits(
+    client: ClientWithRpc<SimulateTransactionApi>,
+    config?: {
+      abortSignal?: AbortSignal;
+      commitment?: Commitment;
+      minContextSlot?: Slot;
+    },
+  ): Promise<this> {
+    const message = this.#compile();
+    if (this.#config !== undefined) {
+      assertValidConfig(this.#config);
+    }
+    const kitMessage = decompileTransactionMessage(
+      MESSAGE_DECODER.decode(message.bytes) as V2CompiledTransactionMessage &
+        CompiledTransactionMessageWithLifetime,
+    );
+    const estimated = await estimateAndSetResourceLimitsFactory(
+      estimateResourceLimitsFactory({rpc: client.rpc}),
+    )(kitMessage, config);
+    this.#assertUnchanged(
+      message,
+      'Transaction changed while its resource limits were being estimated',
+    );
+    if (estimated !== kitMessage) {
+      this.setConfig(estimated.config);
+    }
     return this;
   }
 
@@ -477,12 +556,16 @@ export class TransactionV2 {
   }
 
   /**
-   * Throws if the message is no longer `message`, so signatures made over it
-   * while awaiting are not stored against a different message.
+   * Throws `error` if the message is no longer `message`, so signatures made
+   * over it, or limits estimated for it, while awaiting are not stored against
+   * a different message.
    */
-  #assertUnchanged(message: SignableMessage) {
+  #assertUnchanged(
+    message: SignableMessage,
+    error = 'Transaction changed while it was being signed',
+  ) {
     if (this.#compile() !== message) {
-      throw new Error('Transaction changed while it was being signed');
+      throw new Error(error);
     }
   }
 
@@ -593,6 +676,39 @@ function toSizeLimit(sizeLimit: number | undefined): TransactionV2SizeLimit {
     );
   }
   return sizeLimit as TransactionV2SizeLimit;
+}
+
+/**
+ * Checks that every value of `config` is one the message can carry as
+ * written, leaving `computeUnitLimit` and `heapSize` to Kit's checks.
+ */
+function assertValidConfig(config: V1TransactionConfig) {
+  setTransactionMessageConfig(config, createTransactionMessage({version: 2}));
+  const {loadedAccountsDataSizeLimit, priorityFeeLamports} = config;
+  if (
+    loadedAccountsDataSizeLimit !== undefined &&
+    !(
+      Number.isInteger(loadedAccountsDataSizeLimit) &&
+      loadedAccountsDataSizeLimit >= 0 &&
+      loadedAccountsDataSizeLimit <= MAX_U32
+    )
+  ) {
+    throw new Error(
+      `loadedAccountsDataSizeLimit must be an integer from 0 to ${MAX_U32} but found ${String(loadedAccountsDataSizeLimit)}`,
+    );
+  }
+  if (
+    priorityFeeLamports !== undefined &&
+    !(
+      typeof priorityFeeLamports === 'bigint' &&
+      priorityFeeLamports >= 0n &&
+      priorityFeeLamports <= MAX_U64
+    )
+  ) {
+    throw new Error(
+      `priorityFeeLamports must be a bigint from 0 to ${MAX_U64} but found ${String(priorityFeeLamports)}`,
+    );
+  }
 }
 
 /**
