@@ -246,26 +246,53 @@ export class TransactionV2 {
   }
 
   /**
-   * Set the message-level resource limits and prioritization, replacing any
-   * set before. A v1 or v2 transaction without a compute unit limit is
-   * budgeted zero compute units, and one without a loaded accounts data size
-   * limit zero bytes of loaded account data.
+   * Set the maximum number of compute units the transaction may consume, or
+   * unset it with `undefined`, keeping the other config values. A v1 or v2
+   * transaction without a compute unit limit is budgeted zero compute units.
    *
-   * Throws, leaving the transaction unchanged, for a value the message cannot
-   * carry as written. Kit's rules apply to `computeUnitLimit`, an integer from
-   * 0 to 1,400,000, and `heapSize`, a multiple of 1,024 from 32 KiB to 256 KiB,
-   * and Kit's `SolanaError` reports them. `loadedAccountsDataSizeLimit` must
-   * be an integer from 0 to 2^32 - 1 and `priorityFeeLamports` a bigint from
-   * 0 to 2^64 - 1.
+   * Throws Kit's `SolanaError`, leaving the transaction unchanged, unless the
+   * limit is an integer from 0 to 1,400,000.
    */
-  setConfig(config: V1TransactionConfig | undefined): this {
-    const copy = config === undefined ? undefined : {...config};
-    if (copy !== undefined) {
-      assertValidConfig(copy);
-    }
-    this.#invalidate();
-    this.#config = copy;
-    return this;
+  setComputeUnitLimit(computeUnitLimit: number | undefined): this {
+    return this.#updateConfig({computeUnitLimit});
+  }
+
+  /**
+   * Set the maximum number of bytes of account data the transaction may
+   * load, or unset it with `undefined`, keeping the other config values. A v1
+   * or v2 transaction without a loaded accounts data size limit is budgeted
+   * zero bytes of loaded account data.
+   *
+   * Throws, leaving the transaction unchanged, unless the limit is an integer
+   * from 0 to 2^32 - 1.
+   */
+  setLoadedAccountsDataSizeLimit(
+    loadedAccountsDataSizeLimit: number | undefined,
+  ): this {
+    return this.#updateConfig({loadedAccountsDataSizeLimit});
+  }
+
+  /**
+   * Set the total priority fee in lamports paid for the whole transaction,
+   * not a price per compute unit, or unset it with `undefined`, keeping the
+   * other config values. A transaction without one pays no priority fee.
+   *
+   * Throws, leaving the transaction unchanged, unless the fee is a bigint
+   * from 0 to 2^64 - 1.
+   */
+  setPriorityFeeLamports(priorityFeeLamports: bigint | undefined): this {
+    return this.#updateConfig({priorityFeeLamports});
+  }
+
+  /**
+   * Set the heap frame size in bytes for the transaction's execution, or
+   * unset it with `undefined`, keeping the other config values.
+   *
+   * Throws Kit's `SolanaError`, leaving the transaction unchanged, unless the
+   * size is a multiple of 1,024 from 32 KiB to 256 KiB.
+   */
+  setHeapSize(heapSize: number | undefined): this {
+    return this.#updateConfig({heapSize});
   }
 
   /**
@@ -281,14 +308,15 @@ export class TransactionV2 {
    * instruction advances a durable nonce, so the transaction needs no
    * signatures. The RPC must support v2 transactions.
    *
-   * Like {@link TransactionV2.setConfig}, a change to the config discards
+   * Like any change to the message bytes, a change to the config discards
    * every signature, so estimate before signing.
    *
-   * Throws until the fee payer and recent blockhash are set, before
-   * simulating when the config breaks a {@link TransactionV2.setConfig} rule,
-   * as one read with {@link TransactionV2.from} may, and when the transaction
-   * changes before the simulation completes. Kit's errors, such as for a
-   * failed simulation or a message Kit cannot compile, propagate.
+   * Throws until the fee payer and recent blockhash are set, and when the
+   * transaction changes before the simulation completes. Throws before
+   * simulating when a config value breaks the rule of its setter, such as
+   * {@link TransactionV2.setHeapSize}, which a transaction read with
+   * {@link TransactionV2.from} may carry. Kit's errors, such as for a failed
+   * simulation or a message Kit cannot compile, propagate.
    *
    * @param client A Kit client with an `rpc`, such as a web3.js `Connection`
    * @param config Options passed to `simulateTransaction`; `abortSignal`
@@ -318,7 +346,7 @@ export class TransactionV2 {
       'Transaction changed while its resource limits were being estimated',
     );
     if (estimated !== kitMessage) {
-      this.setConfig(estimated.config);
+      this.#updateConfig(estimated.config ?? {});
     }
     return this;
   }
@@ -545,6 +573,18 @@ export class TransactionV2 {
     transaction.#preserved = true;
     transaction.#signatures = signatures;
     return transaction;
+  }
+
+  /**
+   * Checks `values` and merges them into the config, keeping the values they
+   * do not name. A value of `undefined` leaves no trace in the message bytes,
+   * which encode only the config values that are defined.
+   */
+  #updateConfig(values: V1TransactionConfig): this {
+    assertValidConfig(values);
+    this.#invalidate();
+    this.#config = {...this.#config, ...values};
+    return this;
   }
 
   /**

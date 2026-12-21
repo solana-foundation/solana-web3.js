@@ -68,11 +68,9 @@ const transaction = new TransactionV2({
     }),
     getAddMemoInstruction({memo: 'web3.js txn v2 experiment'}),
   )
-  .setConfig({
-    computeUnitLimit: 50_000,
-    loadedAccountsDataSizeLimit: 128 * 1024,
-    priorityFeeLamports: 1_000n,
-  });
+  .setComputeUnitLimit(50_000)
+  .setLoadedAccountsDataSizeLimit(128 * 1024)
+  .setPriorityFeeLamports(1_000n);
 
 // Each ML-DSA-44 signature travels with its 1,312-byte public key and is
 // 2,420 bytes itself, so two of them need more than the 4,096 bytes a v1

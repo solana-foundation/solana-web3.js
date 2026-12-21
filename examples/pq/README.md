@@ -36,7 +36,7 @@ Both builds write to `packages/web3.js/lib`. Run `compile:typedefs` and `compile
 ## Differences from an Ed25519 transaction
 
 - An ML-DSA-44 public key is 1,312 bytes, so the account is `keypair.signerAddress`, a 32-byte address derived from the public key. Fund and reference that address.
-- `TransactionV2` takes its resource limits from `setConfig`, as a version 1 transaction does. An unset `computeUnitLimit` or `loadedAccountsDataSizeLimit` budgets zero, so set both.
+- `TransactionV2` takes its resource limits and priority fee from its message config, as a version 1 transaction does, set with `setComputeUnitLimit`, `setLoadedAccountsDataSizeLimit` and `setPriorityFeeLamports`. An unset compute unit limit or loaded accounts data size limit budgets zero, so set both.
 - `sign` accepts `MlDsa44Keypair`s and Ed25519 `Keypair`s together. One ML-DSA-44 signature adds 3,734 bytes to the transaction, so the two here need a cluster that accepts more than 4,096 bytes.
 - The transaction is identified by `transaction.id`, a hash of its message as 64 hexadecimal characters, not by its fee payer's signature. `sendRawTransaction` returns that ID, and `confirmTransaction`, `getSignatureStatus` and `sendAndConfirmRawTransaction` accept it.
 - `connection.getTransaction` cannot read a v2 transaction back.
