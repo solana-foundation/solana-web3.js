@@ -67,6 +67,7 @@ import {
   SendTransactionError,
   SystemInstruction,
   SYSVAR_SLOT_HASHES_PUBKEY,
+  type SerializableTransactionV2,
   type SimulateTransactionAccountsEncoding,
   type SimulateTransactionConfig,
 } from '../src';
@@ -10614,6 +10615,119 @@ describe('Connection', function () {
       expect(rawInstruction.accounts).to.eql([payer]);
       expect(rawInstruction.data).to.eq('');
       expect(rawInstruction.programId).to.eql(SystemProgram.programId);
+    });
+
+    describe('v2 transactions', () => {
+      const messageBytes = Uint8Array.of(0x82, 1);
+      const signedBytes = Uint8Array.of(0x82, 1, 0, 2);
+      const unsignedBytes = Uint8Array.of(0x82, 1, 0, 0);
+      const toBase64 = (bytes: Uint8Array) =>
+        Buffer.from(bytes).toString('base64');
+
+      function createTransactionV2() {
+        return {
+          serialize: vi.fn((config?: {requireAllSignatures?: boolean}) =>
+            config?.requireAllSignatures === false
+              ? unsignedBytes
+              : signedBytes,
+          ),
+          serializeMessage: vi.fn(() => messageBytes),
+          version: 2,
+        } satisfies SerializableTransactionV2;
+      }
+
+      it('sendTransaction sends the wire transaction and returns its ID', async () => {
+        await mockRpcResponse({
+          method: 'sendTransaction',
+          params: [
+            toBase64(signedBytes),
+            {
+              encoding: 'base64',
+              maxRetries: 3,
+              preflightCommitment: 'confirmed',
+            },
+          ],
+          value: SAMPLE_TRANSACTION_ID,
+        });
+
+        const transactionId = await connection.sendTransaction(
+          createTransactionV2(),
+          {maxRetries: 3n},
+        );
+
+        expect(transactionId).to.eq(SAMPLE_TRANSACTION_ID);
+      });
+
+      it('sendTransaction rejects a signers array', async () => {
+        const transaction = createTransactionV2();
+        const signers = [await Keypair.generate()];
+
+        await expect(
+          // @ts-expect-error No overload takes signers for a v2 transaction.
+          connection.sendTransaction(transaction, signers),
+        ).rejects.toThrow('Invalid arguments');
+      });
+
+      it.each([
+        [undefined, false, unsignedBytes, {}],
+        [{sigVerify: false}, false, unsignedBytes, {}],
+        [
+          {replaceRecentBlockhash: true},
+          false,
+          unsignedBytes,
+          {replaceRecentBlockhash: true},
+        ],
+        [{sigVerify: true}, true, signedBytes, {sigVerify: true}],
+      ])(
+        'simulateTransaction with config %o serializes with requireAllSignatures: %s',
+        async (config, requireAllSignatures, wireBytes, rpcConfig) => {
+          const transaction = createTransactionV2();
+          await mockRpcResponse({
+            method: 'simulateTransaction',
+            params: [
+              toBase64(wireBytes),
+              {commitment: 'confirmed', encoding: 'base64', ...rpcConfig},
+            ],
+            value: {accounts: null, err: null, logs: []},
+            withContext: true,
+          });
+
+          const response = await connection.simulateTransaction(
+            transaction,
+            config,
+          );
+
+          expect(response.value.err).to.be.null;
+          expect(transaction.serialize).toHaveBeenCalledExactlyOnceWith({
+            requireAllSignatures,
+          });
+        },
+      );
+
+      it('simulateTransaction rejects a signers array', async () => {
+        const transaction = createTransactionV2();
+        const signers = [await Keypair.generate()];
+
+        await expect(
+          // @ts-expect-error No overload takes signers for a v2 transaction.
+          connection.simulateTransaction(transaction, signers),
+        ).rejects.toThrow('Invalid arguments');
+      });
+
+      it('getFeeForMessage sends the message bytes of the transaction', async () => {
+        const transaction = createTransactionV2();
+        await mockRpcResponse({
+          method: 'getFeeForMessage',
+          params: [toBase64(messageBytes), {commitment: 'confirmed'}],
+          value: 5000,
+          withContext: true,
+        });
+
+        const response = await connection.getFeeForMessage(transaction);
+
+        expect(response.value).to.eq(5000n);
+        expect(transaction.serialize).not.toHaveBeenCalled();
+      });
     });
 
     describe('simulateTransaction account encodings', () => {

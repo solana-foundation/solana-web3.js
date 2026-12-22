@@ -10,7 +10,7 @@ import {
 } from '@solana/kit';
 import {
   type Blockhash,
-  type Connection,
+  Connection,
   Keypair,
   MessageV1,
   PublicKey,
@@ -412,6 +412,10 @@ describe('TransactionV2', () => {
       );
       expect(await transaction.verifySignatures()).toBe(true);
     });
+  });
+
+  it('has version 2', () => {
+    expect(new TransactionV2().version).toBe(2);
   });
 
   describe('id', () => {
@@ -2141,6 +2145,97 @@ describe('TransactionV2', () => {
         ),
       );
       expect(transaction.message.transactionConfig).toBeUndefined();
+    });
+  });
+
+  describe('with a Connection', () => {
+    /** A `Connection` whose RPC answers every request with `result`. */
+    function fakeConnection(result: unknown) {
+      const requests: Array<{
+        method: string;
+        params: [string, Record<string, unknown>?];
+      }> = [];
+      const connection = new Connection('http://localhost:8899', {
+        commitment: 'confirmed',
+        fetch: (_input, init) => {
+          const {id, method, params} = JSON.parse(init?.body as string);
+          requests.push({method, params});
+          return Promise.resolve(Response.json({id, jsonrpc: '2.0', result}));
+        },
+      });
+      return {connection, requests};
+    }
+
+    it('simulates without signatures', async () => {
+      const {connection, requests} = fakeConnection({
+        context: {slot: 1},
+        value: {accounts: null, err: null, logs: []},
+      });
+      const transaction = unsignedTransfer();
+
+      const {value} = await connection.simulateTransaction(transaction);
+
+      expect(value.err).toBeNull();
+      expect(requests).toHaveLength(1);
+      const {method, params} = requests[0]!;
+      expect(method).toBe('simulateTransaction');
+      expect(Uint8Array.from(Buffer.from(params[0], 'base64'))).toEqual(
+        transaction.serialize({requireAllSignatures: false}),
+      );
+    });
+
+    it('requires every signature to simulate with sigVerify', async () => {
+      const {connection, requests} = fakeConnection(null);
+
+      await expect(
+        connection.simulateTransaction(unsignedTransfer(), {sigVerify: true}),
+      ).rejects.toThrow('Missing signature for signer(s)');
+
+      expect(requests).toHaveLength(0);
+    });
+
+    it('gets the fee for the message bytes that signers sign', async () => {
+      const {connection, requests} = fakeConnection({
+        context: {slot: 1},
+        value: 5000,
+      });
+      const transaction = unsignedTransfer();
+
+      const {value} = await connection.getFeeForMessage(transaction);
+
+      expect(value).toBe(5000n);
+      expect(requests).toHaveLength(1);
+      const {method, params} = requests[0]!;
+      expect(method).toBe('getFeeForMessage');
+      const bytes = Uint8Array.from(Buffer.from(params[0], 'base64'));
+      expect(bytes[0]).toBe(0x82);
+      expect(bytes).toEqual(transaction.serializeMessage());
+    });
+
+    it('sends a signed transaction and resolves to its ID', async () => {
+      const transaction = unsignedTransfer();
+      await transaction.sign(ed25519Payer);
+      const {connection, requests} = fakeConnection(transaction.id);
+
+      const transactionId = await connection.sendTransaction(transaction);
+
+      expect(transactionId).toBe(transaction.id);
+      expect(requests).toHaveLength(1);
+      const {method, params} = requests[0]!;
+      expect(method).toBe('sendTransaction');
+      expect(Uint8Array.from(Buffer.from(params[0], 'base64'))).toEqual(
+        transaction.serialize(),
+      );
+    });
+
+    it('requires every signature to send', async () => {
+      const {connection, requests} = fakeConnection(null);
+
+      await expect(
+        connection.sendTransaction(unsignedTransfer()),
+      ).rejects.toThrow('Missing signature for signer(s)');
+
+      expect(requests).toHaveLength(0);
     });
   });
 });

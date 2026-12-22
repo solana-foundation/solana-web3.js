@@ -475,6 +475,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+function isTransactionV2(value: object): value is SerializableTransactionV2 {
+  return 'version' in value && value.version === 2;
+}
+
 /**
  * @internal
  */
@@ -490,6 +494,23 @@ export type TokenAccountsFilter =
   | {
       programId: PublicKey;
     };
+
+/**
+ * The parts of a v2 transaction (SIMD-0759) that {@link Connection} uses, which
+ * the `TransactionV2` of the experimental build implements
+ */
+export interface SerializableTransactionV2 {
+  /** The transaction version */
+  readonly version: 2;
+  /**
+   * Returns the wire transaction. A missing signature is an error, unless
+   * `requireAllSignatures` is `false`, which writes a placeholder for each
+   * missing signature.
+   */
+  serialize(config?: {requireAllSignatures?: boolean}): Uint8Array;
+  /** Returns the message bytes that signers sign, opening with version byte 0x82 */
+  serializeMessage(): Uint8Array;
+}
 
 /**
  * Options for sending transactions
@@ -5000,18 +5021,24 @@ export class Connection
 
   /**
    * Fetch the fee for a message from the cluster, return with context
+   *
+   * For a v2 transaction, pass the transaction itself: the message bytes its
+   * signers sign are sent. The `message` of a `TransactionV2` is a
+   * `MessageV1`, whose `serialize()` returns the v1 encoding instead.
    */
   async getFeeForMessage(
-    message: VersionedMessage,
+    message: VersionedMessage | SerializableTransactionV2,
     commitmentOrConfig?: Commitment | GetFeeForMessageConfig,
   ): Promise<ReturnType<GetFeeForMessageApi['getFeeForMessage']>> {
     const {commitment, config} =
       extractCommitmentFromConfig(commitmentOrConfig);
     const rpcCommitment = this._resolveCommitment(commitment);
     const minContextSlot = config?.minContextSlot;
-    const wireMessage = encodeBase64WireData(message.serialize()) as Parameters<
-      GetFeeForMessageApi['getFeeForMessage']
-    >[0];
+    const wireMessage = encodeBase64WireData(
+      isTransactionV2(message)
+        ? message.serializeMessage()
+        : message.serialize(),
+    ) as Parameters<GetFeeForMessageApi['getFeeForMessage']>[0];
 
     try {
       const response = await (
@@ -6452,10 +6479,12 @@ export class Connection
   /**
    * Simulate a transaction, returning `jsonParsed` account data where the RPC has a parser for
    * the account and an encoded data tuple otherwise
+   *
+   * A v2 transaction needs its signatures only when `config.sigVerify` is `true`.
    */
 
   simulateTransaction(
-    transaction: VersionedTransaction,
+    transaction: VersionedTransaction | SerializableTransactionV2,
     config: SimulateTransactionConfig<'jsonParsed'> & {
       accounts: {encoding: 'jsonParsed'};
     },
@@ -6476,19 +6505,23 @@ export class Connection
 
   /**
    * Simulate a transaction
+   *
+   * A v2 transaction needs its signatures only when `config.sigVerify` is `true`.
    */
 
   simulateTransaction(
-    transaction: VersionedTransaction,
+    transaction: VersionedTransaction | SerializableTransactionV2,
     config?: SimulateTransactionConfig,
   ): Promise<RpcResponseAndContext<SimulatedTransactionResponse>>;
 
   /**
    * Simulate a transaction whose account encoding is not known statically
+   *
+   * A v2 transaction needs its signatures only when `config.sigVerify` is `true`.
    */
 
   simulateTransaction(
-    transaction: VersionedTransaction,
+    transaction: VersionedTransaction | SerializableTransactionV2,
     config?: SimulateTransactionConfig<SimulateTransactionAccountsEncoding>,
   ): Promise<
     RpcResponseAndContext<
@@ -6501,7 +6534,11 @@ export class Connection
    */
 
   async simulateTransaction(
-    transactionOrMessage: VersionedTransaction | Transaction | Message,
+    transactionOrMessage:
+      | VersionedTransaction
+      | SerializableTransactionV2
+      | Transaction
+      | Message,
     configOrSigners?:
       | SimulateTransactionConfig<SimulateTransactionAccountsEncoding>
       | Array<TransactionPartialSigner>,
@@ -6515,13 +6552,20 @@ export class Connection
     let config: SimulateTransactionConfig<SimulateTransactionAccountsEncoding>;
     let useLegacySimulationError = false;
 
-    if ('message' in transactionOrMessage) {
-      const versionedTx = transactionOrMessage;
-      const wireTransaction = versionedTx.serialize();
-      encodedTransaction = encodeBase64WireData(wireTransaction);
+    if (
+      isTransactionV2(transactionOrMessage) ||
+      'message' in transactionOrMessage
+    ) {
       if (Array.isArray(configOrSigners) || includeAccounts !== undefined) {
         throw new Error('Invalid arguments');
       }
+
+      const wireTransaction = isTransactionV2(transactionOrMessage)
+        ? transactionOrMessage.serialize({
+            requireAllSignatures: configOrSigners?.sigVerify === true,
+          })
+        : transactionOrMessage.serialize();
+      encodedTransaction = encodeBase64WireData(wireTransaction);
 
       config = {
         ...configOrSigners,
@@ -6701,22 +6745,25 @@ export class Connection
 
   /**
    * Send a signed transaction
+   *
+   * @return The transaction's signature, or its {@link TransactionId} if it is
+   *   a v2 transaction, as returned by the RPC
    */
 
   sendTransaction(
-    transaction: VersionedTransaction,
+    transaction: VersionedTransaction | SerializableTransactionV2,
     options?: SendOptions,
-  ): Promise<TransactionSignature>;
+  ): Promise<TransactionSignature | TransactionId>;
 
   /**
    * Sign and send a transaction
    */
 
   async sendTransaction(
-    transaction: VersionedTransaction | Transaction,
+    transaction: VersionedTransaction | SerializableTransactionV2 | Transaction,
     signersOrOptions?: Array<TransactionPartialSigner> | SendOptions,
     options?: SendOptions,
-  ): Promise<TransactionSignature> {
+  ): Promise<TransactionSignature | TransactionId> {
     if ('version' in transaction) {
       if (signersOrOptions && Array.isArray(signersOrOptions)) {
         throw new Error('Invalid arguments');
