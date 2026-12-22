@@ -29,6 +29,7 @@ import {
   MlDsa44Keypair,
   TRANSACTION_V2_SIZE_LIMITS,
   TransactionV2,
+  type TransactionV2Signer,
   type TransactionV2SizeLimit,
 } from '../index.js';
 
@@ -355,7 +356,12 @@ describe('TransactionV2', () => {
 
       await transaction.sign(mlDsaPayer);
 
-      expect(transaction.feePayer?.equals(mlDsaPayer.signerAddress)).toBe(true);
+      expect(transaction.feePayer).toBeUndefined();
+      expect(
+        transaction.message.staticAccountKeys[0]?.equals(
+          mlDsaPayer.signerAddress,
+        ),
+      ).toBe(true);
       expect(await transaction.verifySignatures()).toBe(true);
     });
 
@@ -1216,6 +1222,17 @@ describe('TransactionV2', () => {
       );
     }
 
+    function withoutFeePayer() {
+      return new TransactionV2({recentBlockhash: RECENT_BLOCKHASH}).add(
+        transfer(mlDsaPayer.signerAddress),
+        memo(ed25519Cosigner.publicKey),
+      );
+    }
+
+    function payerOf(transaction: TransactionV2) {
+      return transaction.message.staticAccountKeys[0]?.toBase58();
+    }
+
     it('keeps existing signatures in partialSign', async () => {
       const transaction = unsignedMixed();
       await transaction.partialSign(mlDsaPayer);
@@ -1286,6 +1303,167 @@ describe('TransactionV2', () => {
       await expect(pending).rejects.toThrow(
         'Ed25519 signature must be 64 bytes but found 63',
       );
+    });
+
+    describe('when signing fails', () => {
+      function failingSigner({publicKey}: Keypair): Ed25519Signer {
+        return {
+          publicKey,
+          signBytes: () => Promise.reject(new Error('signer unavailable')),
+        };
+      }
+
+      it.each<[string, () => Promise<TransactionV2>]>([
+        ['built', () => Promise.resolve(unsignedMixed())],
+        [
+          'parsed',
+          () =>
+            TransactionV2.from(
+              unsignedMixed().serialize({requireAllSignatures: false}),
+            ),
+        ],
+      ])(
+        'discards the existing signatures of a %s transaction',
+        async (_, create) => {
+          const transaction = await create();
+          await transaction.partialSign(mlDsaPayer, ed25519Cosigner);
+
+          await expect(
+            transaction.sign(mlDsaPayer, failingSigner(ed25519Cosigner)),
+          ).rejects.toThrow('signer unavailable');
+
+          expect(
+            transaction.signatures.map(({signature}) => signature),
+          ).toEqual([null, null]);
+          expect(() => transaction.serialize()).toThrow('Missing signature');
+          expect(await transaction.verifySignatures(false)).toBe(true);
+          expect(await transaction.verifySignatures()).toBe(false);
+        },
+      );
+
+      it('discards the existing signatures when a signer is not required', async () => {
+        const transaction = unsignedMixed();
+        await transaction.sign(mlDsaPayer, ed25519Cosigner);
+
+        await expect(
+          transaction.sign(mlDsaPayer, mlDsaCosigner),
+        ).rejects.toThrow(
+          `unknown signer: ${mlDsaCosigner.signerAddress.toBase58()}`,
+        );
+
+        expect(transaction.signatures.map(({signature}) => signature)).toEqual([
+          null,
+          null,
+        ]);
+      });
+
+      it('discards the existing signatures when the blockhash is missing', async () => {
+        const transaction = unsignedMixed();
+        await transaction.sign(mlDsaPayer, ed25519Cosigner);
+        transaction.recentBlockhash = undefined;
+
+        await expect(
+          transaction.sign(mlDsaPayer, ed25519Cosigner),
+        ).rejects.toThrow('Transaction recentBlockhash required');
+        transaction.recentBlockhash = RECENT_BLOCKHASH;
+
+        expect(transaction.signatures.map(({signature}) => signature)).toEqual([
+          null,
+          null,
+        ]);
+      });
+
+      it('keeps the first signer as the payer once a missing blockhash is set', async () => {
+        const transaction = new TransactionV2().add(
+          transfer(mlDsaPayer.signerAddress),
+        );
+
+        await expect(transaction.sign(mlDsaPayer)).rejects.toThrow(
+          'Transaction recentBlockhash required',
+        );
+        transaction.recentBlockhash = RECENT_BLOCKHASH;
+
+        expect(transaction.feePayer).toBeUndefined();
+        expect(payerOf(transaction)).toBe(mlDsaPayer.signerAddress.toBase58());
+      });
+
+      it.each<[string, () => TransactionV2Signer, () => string]>([
+        [
+          'is not a required signer',
+          () => mlDsaCosigner,
+          () => `unknown signer: ${mlDsaCosigner.signerAddress.toBase58()}`,
+        ],
+        [
+          'fails to sign',
+          () => failingSigner(ed25519Cosigner),
+          () => 'signer unavailable',
+        ],
+      ])(
+        'leaves the fee payer unset when a signer %s',
+        async (_, signer, error) => {
+          const transaction = withoutFeePayer();
+
+          await expect(transaction.sign(mlDsaPayer, signer())).rejects.toThrow(
+            error(),
+          );
+
+          expect(transaction.feePayer).toBeUndefined();
+        },
+      );
+
+      it('uses the first signer of the next sign as the payer', async () => {
+        const transaction = withoutFeePayer();
+        await expect(
+          transaction.sign(mlDsaPayer, failingSigner(ed25519Cosigner)),
+        ).rejects.toThrow('signer unavailable');
+
+        await transaction.sign(ed25519Cosigner, mlDsaPayer);
+
+        expect(payerOf(transaction)).toBe(ed25519Cosigner.publicKey.toBase58());
+        expect(await transaction.verifySignatures()).toBe(true);
+      });
+    });
+
+    it('uses the first signer of the latest sign as the payer', async () => {
+      const transaction = withoutFeePayer();
+      await transaction.sign(mlDsaPayer, ed25519Cosigner);
+
+      await transaction.sign(ed25519Cosigner, mlDsaPayer);
+
+      expect(transaction.feePayer).toBeUndefined();
+      expect(payerOf(transaction)).toBe(ed25519Cosigner.publicKey.toBase58());
+      expect(await transaction.verifySignatures()).toBe(true);
+    });
+
+    it('prefers the fee payer that is set over the first signer', async () => {
+      const transaction = unsignedMixed();
+
+      await transaction.sign(ed25519Cosigner, mlDsaPayer);
+
+      expect(transaction.feePayer?.equals(mlDsaPayer.signerAddress)).toBe(true);
+      expect(payerOf(transaction)).toBe(mlDsaPayer.signerAddress.toBase58());
+      expect(await transaction.verifySignatures()).toBe(true);
+    });
+
+    it('falls back to the first signer when the fee payer is unset again', async () => {
+      const transaction = withoutFeePayer();
+      await transaction.sign(ed25519Cosigner, mlDsaPayer);
+
+      transaction.feePayer = mlDsaPayer.signerAddress;
+      expect(payerOf(transaction)).toBe(mlDsaPayer.signerAddress.toBase58());
+
+      transaction.feePayer = undefined;
+      expect(payerOf(transaction)).toBe(ed25519Cosigner.publicKey.toBase58());
+    });
+
+    it('adds signatures with partialSign when the first signer of sign pays', async () => {
+      const transaction = withoutFeePayer();
+      await transaction.sign(mlDsaPayer);
+
+      await transaction.partialSign(ed25519Cosigner);
+
+      expect(payerOf(transaction)).toBe(mlDsaPayer.signerAddress.toBase58());
+      expect(await transaction.verifySignatures()).toBe(true);
     });
   });
 
@@ -1467,6 +1645,49 @@ describe('TransactionV2', () => {
         null,
         null,
       ]);
+    });
+
+    it('keeps a fee payer that is set before sign finishes', async () => {
+      const transaction = new TransactionV2({
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(memo(ed25519Cosigner.publicKey));
+      const signer: Ed25519Signer = {
+        publicKey: ed25519Cosigner.publicKey,
+        signBytes: message => {
+          transaction.feePayer = mlDsaPayer.signerAddress;
+          return ed25519Cosigner.signBytes(message);
+        },
+      };
+
+      await expect(transaction.sign(signer)).rejects.toThrow(
+        'Transaction changed while it was being signed',
+      );
+
+      expect(transaction.feePayer?.equals(mlDsaPayer.signerAddress)).toBe(true);
+      expect(transaction.signatures.map(({signature}) => signature)).toEqual([
+        null,
+        null,
+      ]);
+    });
+
+    it('leaves the fee payer unset when the blockhash changes before sign finishes', async () => {
+      const transaction = new TransactionV2({
+        recentBlockhash: RECENT_BLOCKHASH,
+      }).add(memo(ed25519Cosigner.publicKey));
+      const signer: Ed25519Signer = {
+        publicKey: ed25519Cosigner.publicKey,
+        signBytes: message => {
+          transaction.recentBlockhash = OTHER_BLOCKHASH;
+          return ed25519Cosigner.signBytes(message);
+        },
+      };
+
+      await expect(transaction.sign(signer)).rejects.toThrow(
+        'Transaction changed while it was being signed',
+      );
+
+      expect(transaction.feePayer).toBeUndefined();
+      expect(transaction.signatures[0]?.signature).toBeNull();
     });
 
     it('rejects an addSignature whose message changes before it finishes', async () => {

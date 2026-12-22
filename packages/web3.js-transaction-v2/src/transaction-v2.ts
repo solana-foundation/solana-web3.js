@@ -130,6 +130,8 @@ type SignableMessage = {
  */
 export class TransactionV2 implements SerializableTransactionV2 {
   #feePayer?: PublicKey;
+  /** First signer of the latest `sign` call, which pays when `#feePayer` is unset */
+  #implicitFeePayer?: PublicKey;
   #recentBlockhash?: Blockhash;
   #instructions: InstructionInput[] = [];
   #config?: V1TransactionConfig;
@@ -163,7 +165,10 @@ export class TransactionV2 implements SerializableTransactionV2 {
     return this.#sizeLimit;
   }
 
-  /** The transaction fee payer */
+  /**
+   * The fee payer set on this transaction. While it is `undefined`, the first
+   * signer of the latest {@link TransactionV2.sign} call pays the fee.
+   */
   get feePayer(): PublicKey | undefined {
     return this.#feePayer;
   }
@@ -192,7 +197,7 @@ export class TransactionV2 implements SerializableTransactionV2 {
    * signing leaves it unchanged. The sRFC is a draft, so the hash, the
    * hexadecimal text format and how RPC methods accept the ID may change.
    *
-   * Throws until the fee payer and recent blockhash are set.
+   * Throws until the transaction has a fee payer and a recent blockhash.
    */
   get id(): string {
     const {bytes} = this.#compile();
@@ -210,7 +215,7 @@ export class TransactionV2 implements SerializableTransactionV2 {
    * not what signers sign. Use {@link TransactionV2.serializeMessage} for the
    * signed bytes.
    *
-   * Throws until the fee payer and recent blockhash are set.
+   * Throws until the transaction has a fee payer and a recent blockhash.
    */
   get message(): MessageV1 {
     const bytes = Uint8Array.from(this.#compile().bytes);
@@ -222,7 +227,7 @@ export class TransactionV2 implements SerializableTransactionV2 {
    * The required signers in address order, fee payer first, with the
    * signature of each or `null` where it is missing.
    *
-   * Throws until the fee payer and recent blockhash are set.
+   * Throws until the transaction has a fee payer and a recent blockhash.
    */
   get signatures(): Array<{
     publicKey: PublicKey;
@@ -319,8 +324,8 @@ export class TransactionV2 implements SerializableTransactionV2 {
    * The simulation does not verify signatures, so the transaction needs none,
    * and a change to the config discards them: estimate before signing.
    *
-   * Throws until the fee payer and recent blockhash are set, and when the
-   * transaction changes before the simulation completes. Throws before
+   * Throws until the transaction has a fee payer and a recent blockhash, and
+   * when it changes before the simulation completes. Throws before
    * simulating when the config holds a value its setter would reject, as a
    * transaction read with {@link TransactionV2.from} may. Kit's errors, such
    * as for a failed simulation, propagate.
@@ -394,22 +399,22 @@ export class TransactionV2 implements SerializableTransactionV2 {
 
   /**
    * Sign the transaction with the given signers, discarding any signatures
-   * it already has.
+   * it already has. They are discarded before signing starts, so they are
+   * gone even when signing then fails.
    *
-   * If the fee payer is not set, the first signer becomes the fee payer.
+   * While {@link TransactionV2.feePayer} is unset, the first signer of the
+   * latest `sign` call pays the fee. `feePayer` itself stays `undefined`.
    */
   async sign(...signers: Array<TransactionV2Signer>): Promise<void> {
     const [first] = signers;
     if (first === undefined) {
       throw new Error('No signers');
     }
-    if (this.#feePayer === undefined) {
-      this.feePayer = getSignerAddress(first);
-    }
+    this.#implicitFeePayer = getSignerAddress(first);
+    this.#signatures = [];
     const message = this.#compile();
     const signed = await signAll(message, resolveSigners(message, signers));
     this.#assertUnchanged(message);
-    this.#signatures = message.signers.map(() => null);
     for (const [index, signature] of signed) {
       this.#signatures[index] = signature;
     }
@@ -658,12 +663,13 @@ export class TransactionV2 implements SerializableTransactionV2 {
     if (!this.#recentBlockhash) {
       throw new Error('Transaction recentBlockhash required');
     }
-    if (!this.#feePayer) {
+    const payerKey = this.#feePayer ?? this.#implicitFeePayer;
+    if (!payerKey) {
       throw new Error('Transaction fee payer required');
     }
     const message = MessageV1.compile({
       instructions: this.#instructions,
-      payerKey: this.#feePayer,
+      payerKey,
       recentBlockhash: this.#recentBlockhash,
       transactionConfig: this.#config,
     });

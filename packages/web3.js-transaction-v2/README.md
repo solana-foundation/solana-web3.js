@@ -85,7 +85,7 @@ const transaction = new TransactionV2({
 await transaction.sign(payer, owner);
 ```
 
-`sign` discards any signatures the transaction already has; `partialSign` keeps them. A signature made elsewhere over `transaction.serializeMessage()` is added with `addSignature`:
+`sign` discards any signatures the transaction already has before it signs, so they are gone even when signing fails; `partialSign` keeps them. When `feePayer` is not set, the first signer passed to the latest `sign` call pays the fee and `feePayer` stays `undefined`. A signature made elsewhere over `transaction.serializeMessage()` is added with `addSignature`:
 
 ```ts
 await transaction.addSignature(owner.publicKey, {
@@ -104,7 +104,7 @@ An ML-DSA-44 signature made elsewhere must use the pure ML-DSA variant with the 
 
 A change to the message bytes discards every signature. Setting the fee payer, blockhash, instructions or config recompiles the message from those fields; the signatures survive only if the recompiled bytes are identical, which is not guaranteed for a parsed transaction, as recompiling can reorder its accounts.
 
-`transaction.message` decodes the message for inspection as a `MessageV1`; its own `serialize()` returns the v1 encoding (version byte 0x81), which is not what signers sign. `message` and `signatures` throw until the fee payer and blockhash are set.
+`transaction.message` decodes the message for inspection as a `MessageV1`; its own `serialize()` returns the v1 encoding (version byte 0x81), which is not what signers sign. `message` and `signatures` throw until the transaction has a fee payer and a blockhash.
 
 To hand a partially signed transaction to a co-signer, serialize it with `{requireAllSignatures: false}`. Each missing signature is written as an Ed25519 typed signature of 64 zero bytes, whatever scheme its signer uses, as Kit's `getTransactionEncoder()` writes it, and `TransactionV2.from` reads that back as a `null` signature:
 
@@ -173,7 +173,7 @@ An ML-DSA-44 signer's address is the off-curve System Program address derived fr
 
 ### Transaction ID
 
-An ML-DSA-44 signature is 2,420 bytes and randomized, so the first signature no longer identifies a transaction, and SIMD-0759 defines no ID of its own. `transaction.id` returns the ID that [sRFC 19](https://github.com/solana-foundation/SRFCs/discussions/19) (draft) defines: `BLAKE3("solana-tx-message-v1" || message bytes)`, 32 bytes, as 64 lowercase hex characters. It depends only on the message, so it is known before anyone signs and stays the same when a signer signs again. Like `message`, it throws until the fee payer and blockhash are set. The sRFC is a draft, so the hash, the hex text format and how RPC methods accept the ID may change.
+An ML-DSA-44 signature is 2,420 bytes and randomized, so the first signature no longer identifies a transaction, and SIMD-0759 defines no ID of its own. `transaction.id` returns the ID that [sRFC 19](https://github.com/solana-foundation/SRFCs/discussions/19) (draft) defines: `BLAKE3("solana-tx-message-v1" || message bytes)`, 32 bytes, as 64 lowercase hex characters. It depends only on the message, so it is known before anyone signs and stays the same when a signer signs again. Like `message`, it throws until the transaction has a fee payer and a blockhash. The sRFC is a draft, so the hash, the hex text format and how RPC methods accept the ID may change.
 
 For a v2 transaction, the reference RPC's `sendTransaction` returns this hex ID, and its `getSignatureStatuses`, `getTransaction`, `getSignaturesForAddress` (`before` and `until`) and `signatureSubscribe` accept it in place of a signature; `getTransaction` also needs `maxSupportedTransactionVersion`, such as 255. Its `getSignaturesForAddress` results and `logsSubscribe` notifications carry the ID in their `signature` field, which `connection.getSignaturesForAddress` and `connection.onLogs` return unchanged.
 
