@@ -3,7 +3,7 @@ description: Sets up Node and its package manager, then installs all dependencie
 
 inputs:
   version:
-    default: 'lts/*'
+    default: '26.15.1'
     type: string
 
 runs:
