@@ -61,6 +61,10 @@ const ED25519_SIGNATURE_LENGTH = 64;
 const MAX_U32 = 0xffff_ffff;
 const MAX_U64 = 0xffff_ffff_ffff_ffffn;
 const MAX_COMPUTE_UNIT_LIMIT = 1_400_000;
+const MIN_COMPUTE_UNIT_BUFFER = 300;
+const COMPUTE_UNIT_MARGIN_CAP = 500_000;
+const MAX_COMPUTE_UNIT_MARGIN = 0.1;
+const MIN_COMPUTE_UNIT_MARGIN = 0.02;
 
 const MESSAGE_DECODER = getCompiledTransactionMessageDecoder();
 const TRANSACTION_ID_PREFIX = new TextEncoder().encode('solana-tx-message-v1');
@@ -753,11 +757,13 @@ async function signTyped(
 function getDefaultComputeUnitLimitFromEstimate(
   estimatedComputeUnits: number,
 ): number {
-  const progress = Math.min(estimatedComputeUnits / 500_000, 1);
-  const margin = 0.1 - 0.08 * progress;
+  const progress = Math.min(estimatedComputeUnits / COMPUTE_UNIT_MARGIN_CAP, 1);
+  const margin =
+    MAX_COMPUTE_UNIT_MARGIN -
+    (MAX_COMPUTE_UNIT_MARGIN - MIN_COMPUTE_UNIT_MARGIN) * progress;
   return (
     estimatedComputeUnits +
-    Math.max(300, Math.ceil(estimatedComputeUnits * margin))
+    Math.max(MIN_COMPUTE_UNIT_BUFFER, Math.ceil(estimatedComputeUnits * margin))
   );
 }
 
