@@ -1,5 +1,14 @@
 # solana-web3.js
 
+> [!WARNING]
+> **Experimental: v2 transactions and ML-DSA-44.** This branch is under development and will change. Its primary goal is to provide tools for experimenting with v2 transactions and ML-DSA-44 [post-quantum signing](https://solana.com/upgrades/post-quantum-transaction-signing) on [edgenet](https://edgenet.solana.com/).
+>
+> ```shell
+> npm i @solana/web3.js@experimental
+> ```
+>
+> Docs: [what's added and changed](docs/experimental.md) · [`TransactionV2`](packages/web3.js-transaction-v2/README.md) · [example](examples/pq/README.md)
+
 > [!IMPORTANT]
 > Looking for Legacy `@solana/web3.js` (v.1.x)? That code exists on the [`maintenance/v1.x`](https://github.com/solana-foundation/solana-web3.js/tree/maintenance/v1.x) branch. Version 1.x is no longer actively maintained and receives critical fixes only. New development happens here, on the v3+.
 
