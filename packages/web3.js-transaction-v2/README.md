@@ -135,7 +135,7 @@ const signer = await createTypedSigner({
 // signer.address === payer.signerAddress.toBase58()
 ```
 
-It signs alongside Ed25519 `KeyPairSigner`s with `signTransactionMessageWithSigners`. `TransactionV2.from` parses the bytes Kit's `getTransactionEncoder()` writes for the result, and its `id` is what Kit's `getSignatureFromTransaction` returns once the fee payer has signed. Kit has no ML-DSA-44 cryptography of its own and does not verify signatures; check a Kit-signed transaction with `verifySignatures()`. Kit's message compiler orders accounts differently from `TransactionV2`, so the two can compile different message bytes from the same instructions.
+It signs alongside Ed25519 `KeyPairSigner`s with `signTransactionMessageWithSigners`. Kit's signing functions throw for a v2 transaction larger than 8,192 bytes once signed; `getTransactionMessageSize` returns that signed size before anyone signs. `TransactionV2.from` parses the bytes Kit's `getTransactionEncoder()` writes for the result, and its `id` is what Kit's `getSignatureFromTransaction` returns once the fee payer has signed. Kit has no ML-DSA-44 cryptography of its own and does not verify signatures; check a Kit-signed transaction with `verifySignatures()`. Kit's message compiler orders accounts differently from `TransactionV2`, so the two can compile different message bytes from the same instructions.
 
 ## Wire format
 
