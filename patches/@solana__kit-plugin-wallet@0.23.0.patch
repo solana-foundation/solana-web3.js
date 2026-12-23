@@ -1,0 +1,82 @@
+diff --git a/dist/index.browser.cjs b/dist/index.browser.cjs
+index 1af190af9c8c0d87b3a3d1dac1039403a13d9fe0..098d213b54befe792ff5ddfd59e62a617870966f 100644
+--- a/dist/index.browser.cjs
++++ b/dist/index.browser.cjs
+@@ -39,12 +39,13 @@ function hardenUiWalletAccount(account, wallet) {
+   if (cached !== void 0) return cached;
+   const { address, icon, label } = account;
+   const publicKey = copyBytes(account.publicKey);
++  const features = Object.freeze([...account.features]);
+   let hardened = null;
+-  if (publicKey && addressMatchesPublicKey(address, publicKey)) {
++  if (publicKey && (addressMatchesPublicKey(address, publicKey) || typedSignerMatches(wallet, features, address, publicKey))) {
+     hardened = Object.freeze({
+       address,
+       chains: Object.freeze([...account.chains]),
+-      features: Object.freeze([...account.features]),
++      features,
+       // Optional: like the registry, omit the keys when the wallet doesn't
+       // provide them, so the copy has the same shape as the handle.
+       ...isImageDataUri(icon) && { icon },
+@@ -67,6 +68,20 @@ function addressMatchesPublicKey(address, publicKey) {
+   if (publicKey.length !== 32) return false;
+   return kit.getAddressDecoder().decode(publicKey) === address;
+ }
++// True if the account lists `solana:typedSigner` and the wallet describes it as
++// a typed signer with exactly this address and public key. The address of such
++// an account can be derived from its public key instead of encoding it. The
++// derivation is not verified here, because it needs an asynchronous hash.
++// Validators verify it when they check a typed signature.
++function typedSignerMatches(wallet, features, address, publicKey) {
++  if (!features.includes("solana:typedSigner")) return false;
++  try {
++    const typedSigner = wallet.features["solana:typedSigner"].getTypedSigner(address);
++    return typedSigner.address === address && publicKeyMatches(typedSigner.publicKey, publicKey);
++  } catch {
++    return false;
++  }
++}
+ function copyBytes(bytes) {
+   if (!(bytes instanceof Uint8Array || ArrayBuffer.isView(bytes) && bytes.constructor.name === "Uint8Array")) {
+     return null;
+diff --git a/dist/index.browser.mjs b/dist/index.browser.mjs
+index af8632f3f71fe335d5e04aa1f040db72e625b263..8f587e91f3a9478b0889a372c6c1c906b01858c8 100644
+--- a/dist/index.browser.mjs
++++ b/dist/index.browser.mjs
+@@ -37,12 +37,13 @@ function hardenUiWalletAccount(account, wallet) {
+   if (cached !== void 0) return cached;
+   const { address, icon, label } = account;
+   const publicKey = copyBytes(account.publicKey);
++  const features = Object.freeze([...account.features]);
+   let hardened = null;
+-  if (publicKey && addressMatchesPublicKey(address, publicKey)) {
++  if (publicKey && (addressMatchesPublicKey(address, publicKey) || typedSignerMatches(wallet, features, address, publicKey))) {
+     hardened = Object.freeze({
+       address,
+       chains: Object.freeze([...account.chains]),
+-      features: Object.freeze([...account.features]),
++      features,
+       // Optional: like the registry, omit the keys when the wallet doesn't
+       // provide them, so the copy has the same shape as the handle.
+       ...isImageDataUri(icon) && { icon },
+@@ -65,6 +66,20 @@ function addressMatchesPublicKey(address, publicKey) {
+   if (publicKey.length !== 32) return false;
+   return getAddressDecoder().decode(publicKey) === address;
+ }
++// True if the account lists `solana:typedSigner` and the wallet describes it as
++// a typed signer with exactly this address and public key. The address of such
++// an account can be derived from its public key instead of encoding it. The
++// derivation is not verified here, because it needs an asynchronous hash.
++// Validators verify it when they check a typed signature.
++function typedSignerMatches(wallet, features, address, publicKey) {
++  if (!features.includes("solana:typedSigner")) return false;
++  try {
++    const typedSigner = wallet.features["solana:typedSigner"].getTypedSigner(address);
++    return typedSigner.address === address && publicKeyMatches(typedSigner.publicKey, publicKey);
++  } catch {
++    return false;
++  }
++}
+ function copyBytes(bytes) {
+   if (!(bytes instanceof Uint8Array || ArrayBuffer.isView(bytes) && bytes.constructor.name === "Uint8Array")) {
+     return null;

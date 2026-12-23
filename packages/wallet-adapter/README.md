@@ -69,14 +69,14 @@ Keep object and function props referentially stable; changing `chain`, `filter` 
 
 ### Hooks
 
-| Hook                                                                                | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `useWallet()`                                                                       | The wallet snapshot: `wallets`, `wallet`, `selectedWallet`, `publicKey`, `account`, `signer`, `supportedTransactionVersions`, `supportsSignInWithOffchainMessage`, `connected`, `connecting`, `disconnecting`, `status`, `autoConnect` and the operations `select`, `connect`, `disconnect`, `sendTransaction`, and when the wallet supports them, `signTransaction`, `signAllTransactions`, `signMessage`, `signIn`, `signOffchainMessage` |
-| `useConnection()`                                                                   | `{ connection }` from the nearest `ConnectionProvider`; throws `WalletConfigError` without one                                                                                                                                                                                                                                                                                                                                              |
-| `useAnchorWallet()`                                                                 | `{ publicKey, signTransaction, signAllTransactions }` when the wallet can sign, else `undefined`. Deprecated until an Anchor release targets web3.js v3                                                                                                                                                                                                                                                                                     |
-| `useLocalStorage(key, defaultState)`                                                | JSON-persisted React state; setting `null` removes the key                                                                                                                                                                                                                                                                                                                                                                                  |
-| `useWalletModal()`                                                                  | `{ visible, setVisible }` from `WalletModalProvider`                                                                                                                                                                                                                                                                                                                                                                                        |
-| `useWalletConnectButton()`, `useWalletDisconnectButton()`, `useWalletMultiButton()` | Headless state for custom controls                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Hook                                                                                | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useWallet()`                                                                       | The wallet snapshot: `wallets`, `wallet`, `selectedWallet`, `publicKey`, `account`, `signer`, `typedSigner`, `supportedTransactionVersions`, `supportsSignInWithOffchainMessage`, `connected`, `connecting`, `disconnecting`, `status`, `autoConnect` and the operations `select`, `connect`, `disconnect`, `sendTransaction`, and when the wallet supports them, `signTransaction`, `signAllTransactions`, `signMessage`, `signIn`, `signOffchainMessage` |
+| `useConnection()`                                                                   | `{ connection }` from the nearest `ConnectionProvider`; throws `WalletConfigError` without one                                                                                                                                                                                                                                                                                                                                                             |
+| `useAnchorWallet()`                                                                 | `{ publicKey, signTransaction, signAllTransactions }` when the wallet can sign, else `undefined`. Deprecated until an Anchor release targets web3.js v3                                                                                                                                                                                                                                                                                                    |
+| `useLocalStorage(key, defaultState)`                                                | JSON-persisted React state; setting `null` removes the key                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `useWalletModal()`                                                                  | `{ visible, setVisible }` from `WalletModalProvider`                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `useWalletConnectButton()`, `useWalletDisconnectButton()`, `useWalletMultiButton()` | Headless state for custom controls                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 `select`, `connect`, `disconnect` and `sendTransaction` keep one identity for the provider's lifetime, so effects may depend on them. Children render on the server in the disconnected state; discovery and reconnect start after hydration.
 
@@ -118,6 +118,53 @@ const canSendV1 = supportedTransactionVersions?.has(1) ?? false;
 ```
 
 `sendTransaction`, `signTransaction` and `signAllTransactions` reject with `WalletSignTransactionError` or `WalletSendTransactionError` before calling the wallet when a transaction's version is not supported on the path that will be used.
+
+## v2 transactions and typed signers
+
+> Experimental. v2 transactions ([SIMD-0759](https://github.com/solana-foundation/solana-improvement-documents/pull/759)) and the Wallet Standard [draft](https://github.com/amilz/wallet-standard/pull/1) this support follows may both change.
+
+A v2 transaction can be signed by ML-DSA-44 accounts, a post-quantum signature scheme, as well as Ed25519 ones. `sendTransaction`, `signTransaction` and `signAllTransactions` accept one next to the other transaction classes. Build it with the `TransactionV2` that the experimental build of `@solana/web3.js` exports:
+
+```ts
+const {publicKey, sendTransaction, supportedTransactionVersions} = useWallet();
+
+if (publicKey && supportedTransactionVersions?.has(2)) {
+  const {blockhash} = await connection.getLatestBlockhash();
+  const transaction = new TransactionV2({
+    feePayer: publicKey,
+    recentBlockhash: blockhash,
+  })
+    .add(instruction)
+    .setComputeUnitLimit(10_000)
+    .setLoadedAccountsDataSizeLimit(1_000_000);
+  const transactionId = await sendTransaction(transaction, connection);
+}
+```
+
+- `sendTransaction` resolves to the transaction ID, 64 lowercase hex characters equal to `transaction.id`, which `connection.confirmTransaction` accepts. It doesn't fill in the fee payer or blockhash.
+- `sendTransaction` rejects `options.signers`. Apply other signatures with `transaction.partialSign` first; when the wallet only signs, the call rejects unless they come back unchanged, as for other transactions.
+- `signTransaction` and `signAllTransactions` return new `TransactionV2`s with the size limit of the input. The wallet's ML-DSA-44 signature adds 3,669 bytes to the serialized size of the unsigned transaction.
+- `isVersionedTransaction` is `false` for a v2 transaction.
+
+`publicKey` and `address` are always the account address. For an ML-DSA-44 account that is its signer address, which is derived from the 1,312-byte ML-DSA public key in `account.publicKey`. `typedSigner` describes how the account signs:
+
+```ts
+const {typedSigner} = useWallet();
+// {signatureScheme: 'ed25519', address, publicKey}
+// {signatureScheme: 'ml-dsa-44', address, publicKey, bump}
+```
+
+It is `null` while disconnected, for an account that doesn't list the `solana:typedSigner` feature, and when the wallet's description doesn't match the account. In that last case the three transaction operations reject with `WalletNotReadyError`.
+
+### Wallet Standard assumptions
+
+- A wallet supports v2 transactions when `supportedTransactionVersions` of `solana:signTransaction` or `solana:signAndSendTransaction` contains `2`. The version of the feature is not checked.
+- An ML-DSA-44 account lists `solana:typedSigner`, and the wallet's feature of that name describes it with `getTypedSigner(address)`. The adapter doesn't check that the public key and bump derive the address; validators do.
+- The wallet receives each missing signature as an Ed25519 typed signature of 64 zero bytes, whatever the scheme of its signer.
+- `solana:signAndSendTransaction` returns the 32-byte ID of a v2 transaction followed by 32 bytes of `0xff`. Any other output is rejected.
+- `signMessage`, `signOffchainMessage` and `signIn` work as described above, for Ed25519 accounts only.
+
+ML-DSA-44 accounts connect only with a build of `@solana/kit-plugin-wallet` that admits accounts whose address doesn't encode their public key. The released plugin drops them. This workspace [patches](../../patches/@solana__kit-plugin-wallet@0.23.0.patch) it; an application that installs `@solana/wallet-adapter` from npm has to apply the same patch until the plugin supports typed signers. v2 transactions signed by Ed25519 accounts don't need it.
 
 ## Not included
 

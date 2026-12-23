@@ -1,4 +1,5 @@
 import {
+  bytesEqual,
   createClient,
   getAddressDecoder,
   getBase58Decoder,
@@ -20,12 +21,7 @@ import type {
   SolanaSignOffchainMessageFeature,
   SolanaSignTransactionFeature,
 } from '@solana/wallet-standard-features';
-import {
-  PublicKey,
-  type Connection,
-  type Transaction,
-  type VersionedTransaction,
-} from '@solana/web3.js';
+import {PublicKey, type Connection} from '@solana/web3.js';
 import {getWalletAccountFeature} from '@wallet-standard/ui';
 import {getWalletAccountForUiWalletAccount} from '@wallet-standard/ui-registry';
 
@@ -45,10 +41,16 @@ import {
 } from './errors.js';
 import {
   assertCallerSignaturesPreserved,
+  isTransactionV2,
   isVersionedTransaction,
   serializeTransaction,
   signTransactionsWithKit,
+  transactionIdFromOutput,
 } from './transactions.js';
+import {
+  SolanaTypedSigner,
+  type SolanaTypedSignerFeature,
+} from './typed-signer.js';
 import {
   WalletReadyState,
   type SendTransactionOptions,
@@ -59,6 +61,7 @@ import {
   type Wallet,
   type WalletContextState,
   type WalletOperations,
+  type WalletTransaction,
 } from './types.js';
 
 /**
@@ -149,15 +152,13 @@ function superseded(error: unknown): boolean {
 function assertSupportedVersions(
   account: UiWalletAccount,
   featureName: 'solana:signTransaction' | 'solana:signAndSendTransaction',
-  transactions: readonly (Transaction | VersionedTransaction)[],
+  transactions: readonly WalletTransaction[],
 ) {
   const feature = getWalletAccountFeature(account, featureName) as
     | SolanaSignTransactionFeature['solana:signTransaction']
     | SolanaSignAndSendTransactionFeature['solana:signAndSendTransaction'];
   for (const transaction of transactions) {
-    const version = isVersionedTransaction(transaction)
-      ? transaction.version
-      : 'legacy';
+    const version = 'version' in transaction ? transaction.version : 'legacy';
     if (
       !feature.supportedTransactionVersions.some(
         supported => supported === version,
@@ -167,6 +168,45 @@ function assertSupportedVersions(
         `The wallet does not support transaction version ${version}.`,
       );
     }
+  }
+}
+
+/**
+ * A frozen copy of the wallet's description of a typed signer account, or `null` when the account
+ * isn't one or the description doesn't match it. The bump isn't checked against the address:
+ * validators do that when they verify a typed signature.
+ */
+function readTypedSigner(account: UiWalletAccount): SolanaTypedSigner | null {
+  if (!account.features.includes(SolanaTypedSigner)) return null;
+  const {publicKey} = account;
+  try {
+    const feature = getWalletAccountFeature(
+      account,
+      SolanaTypedSigner,
+    ) as SolanaTypedSignerFeature['solana:typedSigner'];
+    const described = feature.getTypedSigner(account.address);
+    if (!described) return null;
+    const {address, signatureScheme} = described;
+    if (
+      address !== account.address ||
+      !bytesEqual(publicKey, described.publicKey)
+    )
+      return null;
+    if (signatureScheme === 'ed25519') {
+      return publicKey.length === 32 &&
+        addressDecoder.decode(publicKey) === address
+        ? Object.freeze({address, publicKey, signatureScheme})
+        : null;
+    }
+    const {bump} = described;
+    return signatureScheme === 'ml-dsa-44' &&
+      Number.isInteger(bump) &&
+      bump >= 0 &&
+      bump <= 255
+      ? Object.freeze({address, bump, publicKey, signatureScheme})
+      : null;
+  } catch {
+    return null;
   }
 }
 
@@ -352,9 +392,19 @@ export function createWalletController({
       );
     }
   }
-  async function signAllTransactions<
-    T extends Transaction | VersionedTransaction,
-  >(transactions: T[]): Promise<T[]> {
+  function assertTypedSignerMatches(account: UiWalletAccount) {
+    if (
+      account.features.includes(SolanaTypedSigner) &&
+      !getSnapshot().typedSigner
+    ) {
+      throw new WalletNotReadyError(
+        "The wallet's typed signer does not match the connected account.",
+      );
+    }
+  }
+  async function signAllTransactions<T extends WalletTransaction>(
+    transactions: T[],
+  ): Promise<T[]> {
     const connected = active();
     try {
       const signer = modifyingSigner();
@@ -363,6 +413,7 @@ export function createWalletController({
           'The connected wallet cannot return signed transactions.',
         );
       }
+      assertTypedSignerMatches(connected.account);
       assertSupportedVersions(
         connected.account,
         'solana:signTransaction',
@@ -383,13 +434,13 @@ export function createWalletController({
       );
     }
   }
-  async function signTransaction<T extends Transaction | VersionedTransaction>(
+  async function signTransaction<T extends WalletTransaction>(
     transaction: T,
   ): Promise<T> {
     return (await signAllTransactions([transaction]))[0]!;
   }
   async function sendTransaction(
-    transaction: Transaction | VersionedTransaction,
+    transaction: WalletTransaction,
     connection: Connection,
     options: SendTransactionOptions = {},
   ) {
@@ -403,6 +454,7 @@ export function createWalletController({
         throw new WalletNotReadyError(
           'The connected wallet account cannot sign transactions.',
         );
+      assertTypedSignerMatches(connected.account);
       const sending = 'signAndSendTransactions' in signer;
       assertSupportedVersions(
         connected.account,
@@ -421,7 +473,7 @@ export function createWalletController({
           }
         }
       }
-      if (!isVersionedTransaction(transaction)) {
+      if (!('version' in transaction)) {
         // v1 completed legacy transactions before signing.
         transaction.feePayer ??= new PublicKey(connected.account.address);
         if (!transaction.recentBlockhash && !transaction.nonceInfo) {
@@ -438,6 +490,11 @@ export function createWalletController({
         }
       }
       if (signers?.length) {
+        if (isTransactionV2(transaction)) {
+          throw new Error(
+            'The `signers` option does not support v2 transactions. Sign with `transaction.partialSign` before sending.',
+          );
+        }
         if (isVersionedTransaction(transaction)) {
           const transactionSigners = signers.filter(isTransactionPartialSigner);
           if (transactionSigners.length !== signers.length) {
@@ -472,7 +529,9 @@ export function createWalletController({
         });
         if (!result)
           throw new Error('The wallet returned no submission signature.');
-        return base58.decode(signatureBytes(result.signature));
+        return isTransactionV2(transaction)
+          ? transactionIdFromOutput(result.signature)
+          : base58.decode(signatureBytes(result.signature));
       }
       if (!('modifyAndSignTransactions' in signer)) {
         throw new WalletNotReadyError(
@@ -489,9 +548,10 @@ export function createWalletController({
         connected.account.address,
       );
       // The RPC verifies signatures; only their presence is checked here.
-      const bytes = isVersionedTransaction(signed!)
-        ? signed.serialize()
-        : await signed!.serialize({verifySignatures: false});
+      const bytes =
+        'version' in signed!
+          ? signed.serialize()
+          : await signed!.serialize({verifySignatures: false});
       return await connection.sendRawTransaction(bytes, sendOptions);
     } catch (error) {
       throw report(
@@ -518,6 +578,12 @@ export function createWalletController({
           : snapshot?.publicKey?.toBase58() === connected.account.address
             ? snapshot.publicKey
             : new PublicKey(connected.account.address);
+      const typedSigner =
+        connected === null
+          ? null
+          : snapshot?.account === connected.account
+            ? snapshot.typedSigner
+            : readTypedSigner(connected.account);
       snapshot = Object.freeze({
         account: connected?.account ?? null,
         address: connected?.account.address ?? null,
@@ -548,6 +614,7 @@ export function createWalletController({
         supportsSignInWithOffchainMessage: selected
           ? supportsSignInWithOffchainMessage(selected)
           : false,
+        typedSigner,
         wallet: connected
           ? view(connected.wallet)
           : selected

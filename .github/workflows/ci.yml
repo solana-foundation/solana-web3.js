@@ -218,6 +218,9 @@ jobs:
       - name: Build signature-schemes
         run: pnpm --filter @solana/web3.js-signature-schemes run compile:js
 
+      - name: Build transaction-v2
+        run: pnpm --filter @solana/web3.js-transaction-v2 run compile:js
+
       - name: Enforce Lint (Wallet Adapter)
         run: pnpm --filter @solana/wallet-adapter --filter @solana/test-wallet run test:lint
 

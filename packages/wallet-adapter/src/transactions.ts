@@ -1,11 +1,20 @@
 import type {Transaction as KitTransaction} from '@solana/kit';
-import {bytesEqual, getTransactionCodec} from '@solana/kit';
+import {
+  bytesEqual,
+  getBase16Decoder,
+  getTransactionCodec,
+  signatureBytes,
+} from '@solana/kit';
 import {
   SystemInstruction,
   SystemProgram,
   Transaction,
   VersionedTransaction,
+  type SerializableTransactionV2,
+  type TransactionId,
 } from '@solana/web3.js';
+
+import type {WalletTransaction} from './types.js';
 
 const transactionCodec = getTransactionCodec();
 type SignKitTransactions = (
@@ -14,15 +23,29 @@ type SignKitTransactions = (
 
 /** `true` when the transaction is a `VersionedTransaction` rather than a legacy `Transaction`. */
 export function isVersionedTransaction(
-  transaction: Transaction | VersionedTransaction,
+  transaction: WalletTransaction,
 ): transaction is VersionedTransaction {
-  return 'version' in transaction;
+  return 'version' in transaction && transaction.version !== 2;
+}
+
+/**
+ * `true` when the transaction is a v2 transaction. Only the experimental build of
+ * `@solana/web3.js` has a class for one, so its version identifies it.
+ */
+export function isTransactionV2(
+  transaction: WalletTransaction,
+): transaction is SerializableTransactionV2 {
+  return 'version' in transaction && transaction.version === 2;
 }
 
 /** The wire bytes of a `@solana/web3.js` transaction, signed or not. */
 export function serializeTransaction(
-  transaction: Transaction | VersionedTransaction,
+  transaction: WalletTransaction,
 ): Promise<Uint8Array> {
+  if (isTransactionV2(transaction))
+    return Promise.resolve(
+      transaction.serialize({requireAllSignatures: false}),
+    );
   return isVersionedTransaction(transaction)
     ? Promise.resolve(transaction.serialize())
     : transaction.serialize({
@@ -43,10 +66,33 @@ function advancesNonce(
   );
 }
 
+/** A parser of wire bytes into the class of a v2 transaction, with the size limit of the transaction. */
+function transactionV2Parser(transaction: SerializableTransactionV2) {
+  const {constructor, sizeLimit} = transaction as unknown as {
+    constructor: {
+      from?: (
+        bytes: Uint8Array,
+        options: {sizeLimit: unknown},
+      ) => Promise<SerializableTransactionV2>;
+    };
+    sizeLimit?: unknown;
+  };
+  if (typeof constructor.from !== 'function')
+    throw new Error(
+      'The class of a v2 transaction needs a static `from` that parses the signed transaction.',
+    );
+  return (bytes: Uint8Array) => constructor.from!(bytes, {sizeLimit});
+}
+
 /** Sign `@solana/web3.js` transactions, returning new transactions of the same class as the inputs. */
-export async function signTransactionsWithKit<
-  T extends Transaction | VersionedTransaction,
->(sign: SignKitTransactions, transactions: readonly T[]): Promise<T[]> {
+export async function signTransactionsWithKit<T extends WalletTransaction>(
+  sign: SignKitTransactions,
+  transactions: readonly T[],
+): Promise<T[]> {
+  // Found before signing, so a class that cannot parse the result fails before the wallet is asked.
+  const v2Parsers = transactions.map(transaction =>
+    isTransactionV2(transaction) ? transactionV2Parser(transaction) : undefined,
+  );
   const wireBytes = await Promise.all(transactions.map(serializeTransaction));
   const signed = await sign(
     wireBytes.map(bytes => transactionCodec.decode(bytes)),
@@ -54,8 +100,9 @@ export async function signTransactionsWithKit<
   // Kit's signer maps outputs by position and never checks their count.
   if (signed.length !== transactions.length)
     throw new Error('Expected one signed transaction per input.');
-  return transactions.map((transaction, i) => {
+  const results = transactions.map(async (transaction, i): Promise<T> => {
     const bytes = transactionCodec.encode(signed[i]!) as Uint8Array;
+    if (isTransactionV2(transaction)) return (await v2Parsers[i]!(bytes)) as T;
     if (isVersionedTransaction(transaction))
       return VersionedTransaction.deserialize(bytes) as T;
     const result = Transaction.from(bytes);
@@ -80,11 +127,10 @@ export async function signTransactionsWithKit<
     }
     return result as T;
   });
+  return await Promise.all(results);
 }
 
-function messageBytes(
-  transaction: Transaction | VersionedTransaction,
-): Uint8Array {
+function messageBytes(transaction: WalletTransaction): Uint8Array {
   return isVersionedTransaction(transaction)
     ? transaction.message.serialize()
     : transaction.serializeMessage();
@@ -95,18 +141,22 @@ function isPresent(signature: Uint8Array | null): signature is Uint8Array {
 }
 
 function presentSignatures(
-  transaction: Transaction | VersionedTransaction,
+  transaction: WalletTransaction,
 ): Map<string, Uint8Array> {
-  const entries: [string, Uint8Array | null][] = isVersionedTransaction(
-    transaction,
-  )
-    ? transaction.message.staticAccountKeys
-        .slice(0, transaction.signatures.length)
-        .map((key, index) => [key.toBase58(), transaction.signatures[index]!])
-    : transaction.signatures.map(({publicKey, signature}) => [
-        publicKey.toBase58(),
-        signature,
-      ]);
+  const entries: [string, Uint8Array | null][] = isTransactionV2(transaction)
+    ? Object.entries(
+        transactionCodec.decode(
+          transaction.serialize({requireAllSignatures: false}),
+        ).signatures,
+      )
+    : isVersionedTransaction(transaction)
+      ? transaction.message.staticAccountKeys
+          .slice(0, transaction.signatures.length)
+          .map((key, index) => [key.toBase58(), transaction.signatures[index]!])
+      : transaction.signatures.map(({publicKey, signature}) => [
+          publicKey.toBase58(),
+          signature,
+        ]);
   return new Map(
     entries.filter((entry): entry is [string, Uint8Array] =>
       isPresent(entry[1]),
@@ -126,8 +176,8 @@ function presentSignatures(
  * wallet is expected to produce or replace it.
  */
 export function assertCallerSignaturesPreserved(
-  original: Transaction | VersionedTransaction,
-  signed: Transaction | VersionedTransaction,
+  original: WalletTransaction,
+  signed: WalletTransaction,
   walletAddress: string,
 ): void {
   const before = presentSignatures(original);
@@ -145,4 +195,15 @@ export function assertCallerSignaturesPreserved(
       throw new Error(`The wallet dropped the signature of ${address}.`);
     }
   }
+}
+
+/**
+ * The ID of a v2 transaction as hex, from the output of `solana:signAndSendTransaction`: the 32 bytes
+ * of the ID followed by 32 bytes of `0xff`, which pad it to the length of a signature.
+ */
+export function transactionIdFromOutput(output: Uint8Array): TransactionId {
+  const bytes = signatureBytes(output);
+  if (bytes.subarray(32).some(byte => byte !== 0xff))
+    throw new Error('The wallet returned an invalid v2 transaction ID.');
+  return getBase16Decoder().decode(bytes.subarray(0, 32));
 }

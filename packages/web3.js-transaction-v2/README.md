@@ -223,6 +223,6 @@ One ML-DSA-44 signer within 4,096 bytes leaves 362 bytes for the message and any
 
 ## Out of scope
 
-- Kit signers (`TransactionSigner`) as arguments to `TransactionV2.sign`, and `@solana/wallet-adapter`.
+- Kit signers (`TransactionSigner`) as arguments to `TransactionV2.sign`.
 - Full validation of parsed transactions. `TransactionV2.from` is a parser, not a validator: it checks the typed signatures, the message limits and that no address repeats, but not every v1 sanitization rule the validator applies, such as a program id at index 0 or an invalid heap size, so such input fails on the cluster rather than locally.
 - Durable nonce helpers and address lookup tables (v1 messages have no lookup tables).
