@@ -66,5 +66,5 @@ export function supportsSignInWithOffchainMessage(wallet: Wallet): boolean {
   const feature = (wallet.features as Partial<SolanaSignInFeature>)[
     SolanaSignIn
   ];
-  return feature?.version === '1.1.0';
+  return feature?.version === '1.1.0' || !!feature?.version.startsWith('2.');
 }

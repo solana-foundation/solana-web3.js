@@ -8,9 +8,16 @@ import {ActionButton} from './ActionButton';
 import {useNotify} from './Notifications';
 
 export function SignIn({offchain = false}: {offchain?: boolean}) {
-  const {address, connected, signIn, supportsSignInWithOffchainMessage} =
-    useWallet();
-  const supported = offchain ? supportsSignInWithOffchainMessage : !!signIn;
+  const {
+    address,
+    connected,
+    signIn,
+    supportsSignInWithOffchainMessage,
+    supportsSignInWithOffchainMessageVersion2,
+  } = useWallet();
+  const supported = offchain
+    ? supportsSignInWithOffchainMessage
+    : !!signIn && !supportsSignInWithOffchainMessageVersion2;
   const notify = useNotify();
   const label = offchain ? 'Sign In (Offchain)' : 'Sign In';
 
@@ -25,6 +32,17 @@ export function SignIn({offchain = false}: {offchain?: boolean}) {
         statement: 'Please sign in.',
         ...(offchain && {useOffchainMessage: {messageVersion: 1}}),
       };
+      if (offchain && supportsSignInWithOffchainMessageVersion2) {
+        const {signature, signatureType} = await signIn({
+          ...input,
+          useOffchainMessage: {messageVersion: 2},
+        });
+        notify(
+          'success',
+          `Message signature: ${signatureType}, ${signature.length} bytes`,
+        );
+        return;
+      }
       const output = await signIn(input);
 
       if (!(await verifySignIn(input, output)))
