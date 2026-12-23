@@ -2,6 +2,7 @@ import {
   createSignableMessage,
   generateKeyPairSigner,
   getAddressDecoder,
+  getBase16Encoder,
   getBase58Encoder,
   getBase64Decoder,
   getCompiledTransactionMessageDecoder,
@@ -9,6 +10,7 @@ import {
   getTransactionCodec,
   type KeyPairSigner,
   type Address,
+  type TypedSigner,
 } from '@solana/kit';
 import {createSignInMessageText} from '@solana/wallet-standard-util';
 
@@ -23,9 +25,17 @@ export const TEST_WALLET_FEATURES = [
   'solana:signAndSendTransaction',
   'solana:signIn',
   'solana:signOffchainMessage',
+  'solana:typedSigner',
 ] as const;
 
 export type TestWalletFeature = (typeof TEST_WALLET_FEATURES)[number];
+
+/** Features that only Ed25519 accounts support. */
+export const MESSAGE_FEATURES: readonly TestWalletFeature[] = [
+  'solana:signMessage',
+  'solana:signIn',
+  'solana:signOffchainMessage',
+];
 
 export interface TestWalletOptions {
   accounts?: number;
@@ -39,12 +49,13 @@ export interface TestWalletOptions {
   name?: string;
   /** JSON-RPC endpoint used by `solana:signAndSendTransaction` to submit. */
   rpcUrl?: string;
-  signers?: readonly KeyPairSigner[];
-  supportedTransactionVersions?: readonly ('legacy' | 0 | 1)[];
+  /** Ed25519 or ML-DSA-44 signers. An ML-DSA-44 signer requires `solana:typedSigner`. */
+  signers?: readonly (KeyPairSigner | TypedSigner)[];
+  supportedTransactionVersions?: readonly ('legacy' | 0 | 1 | 2)[];
 }
 
 async function signWireTransaction(
-  signer: KeyPairSigner,
+  signer: KeyPairSigner | TypedSigner,
   wire: Uint8Array,
 ): Promise<Uint8Array> {
   const codec = getTransactionCodec();
@@ -80,12 +91,14 @@ function summarizeTransaction(wire: Uint8Array) {
 }
 
 /**
- * A Wallet Standard wallet whose accounts sign for real with Kit keypairs, so
+ * A Wallet Standard wallet whose accounts sign for real with Kit signers, so
  * signatures verify and transactions land on a live validator. Every request
  * passes through `approvals`, which signs immediately in `auto` mode and waits
  * for an explicit decision in `manual` mode.
  */
-export async function createTestWallet(options: TestWalletOptions = {}) {
+export async function createTestWallet<
+  TSigner extends KeyPairSigner | TypedSigner = KeyPairSigner,
+>(options: TestWalletOptions & {signers?: readonly TSigner[]} = {}) {
   const {
     chains = ['solana:devnet'] as const,
     features = [
@@ -104,22 +117,48 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
     delay: options.delay,
     mode: options.mode,
   });
-  const signers =
+  const signers: readonly (KeyPairSigner | TypedSigner)[] =
     options.signers ??
     (await Promise.all(
       Array.from({length: options.accounts ?? 1}, generateKeyPairSigner),
     ));
   const base58 = getBase58Encoder();
-  const accountFeatures = features.filter(feature =>
-    feature.startsWith('solana:'),
+  const typedSigners = signers.map(signer =>
+    'scheme' in signer
+      ? {
+          address: signer.address as string,
+          bump: signer.bump,
+          publicKey: new Uint8Array(signer.publicKey),
+          signatureScheme: 'ml-dsa-44' as const,
+        }
+      : {
+          address: signer.address as string,
+          publicKey: new Uint8Array(base58.encode(signer.address)),
+          signatureScheme: 'ed25519' as const,
+        },
   );
-  const accounts = signers.map(signer => ({
-    address: signer.address as string,
-    chains,
-    features: accountFeatures,
-    publicKey: new Uint8Array(base58.encode(signer.address)),
-  }));
-  function signerFor(address: string): KeyPairSigner {
+  if (
+    !features.includes('solana:typedSigner') &&
+    typedSigners.some(({signatureScheme}) => signatureScheme !== 'ed25519')
+  ) {
+    throw new Error(
+      'Add `solana:typedSigner` to the features of createTestWallet to use an ML-DSA-44 signer.',
+    );
+  }
+  const accounts = typedSigners.map(
+    ({address, publicKey, signatureScheme}) => ({
+      address,
+      chains,
+      features: features.filter(
+        feature =>
+          feature.startsWith('solana:') &&
+          (signatureScheme === 'ed25519' ||
+            !MESSAGE_FEATURES.includes(feature)),
+      ),
+      publicKey,
+    }),
+  );
+  function signerFor(address: string): KeyPairSigner | TypedSigner {
     const signer = signers.find(candidate => candidate.address === address);
     if (!signer) throw new Error(`Unknown test wallet account ${address}.`);
     return signer;
@@ -129,10 +168,24 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
     if (!account) throw new Error(`Unknown test wallet account ${address}.`);
     return account;
   }
+  function defaultSignInAddress(): string {
+    const account = accounts.find(({features}) =>
+      features.includes('solana:signIn'),
+    );
+    if (!account) {
+      throw new Error('No test wallet account supports solana:signIn.');
+    }
+    return account.address;
+  }
   async function signBytes(
-    signer: KeyPairSigner,
+    signer: KeyPairSigner | TypedSigner,
     bytes: Uint8Array,
   ): Promise<Uint8Array> {
+    if ('scheme' in signer) {
+      throw new Error(
+        `ML-DSA-44 test wallet account ${signer.address} cannot sign messages.`,
+      );
+    }
     const [signatures] = await signer.signMessages([
       createSignableMessage(bytes),
     ]);
@@ -167,6 +220,9 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
     if (!result) throw new Error(error?.message ?? 'sendTransaction failed.');
     return result;
   }
+  const transactionFeatureVersion = supportedTransactionVersions.includes(2)
+    ? ('2.0.0' as const)
+    : ('1.0.0' as const);
   const allFeatures = {
     'solana:signAndSendTransaction': {
       signAndSendTransaction: async (
@@ -193,36 +249,45 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
               transaction,
             );
             const signature = await sendSignedTransaction(signed);
+            // A v2 transaction is looked up by its ID, padded with 0xff to the
+            // length of a signature. The RPC returns the ID as hex.
+            if (summarizeTransaction(signed).version === 2) {
+              const padded = new Uint8Array(64).fill(0xff);
+              padded.set(getBase16Encoder().encode(signature));
+              return {signature: padded};
+            }
             return {signature: new Uint8Array(base58.encode(signature))};
           }),
         );
       },
       supportedTransactionVersions,
-      version: '1.0.0' as const,
+      version: transactionFeatureVersion,
     },
     'solana:signIn': {
       signIn: async (
         ...inputs: readonly {
           address?: string;
           domain?: string;
+          statement?: string;
           useOffchainMessage?: {messageVersion: 1};
           [field: string]: unknown;
         }[]
       ) => {
-        const requests = inputs.length
-          ? inputs.map(input => ({...input}))
-          : [{}];
+        const requests = (inputs.length ? inputs : [{}]).map(input => ({
+          ...input,
+          address: input.address ?? defaultSignInAddress(),
+        }));
         await approvals.request(
           'solana:signIn',
           requests.map(({address, domain, statement}) => ({
-            account: address ?? accounts[0]!.address,
+            account: address,
             domain: domain ?? window.location.host,
             statement,
           })),
         );
         return await Promise.all(
           requests.map(async ({useOffchainMessage, ...input}) => {
-            const account = accountFor(input.address ?? accounts[0]!.address);
+            const account = accountFor(input.address);
             const text = createSignInMessageText({
               ...input,
               address: account.address,
@@ -354,6 +419,16 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
         );
       },
       supportedTransactionVersions,
+      version: transactionFeatureVersion,
+    },
+    'solana:typedSigner': {
+      getTypedSigner: (address: string) =>
+        connectedAccounts.some(account => account.address === address)
+          ? typedSigners.find(signer => signer.address === address)
+          : undefined,
+      supportedSignatureSchemes: [
+        ...new Set(typedSigners.map(({signatureScheme}) => signatureScheme)),
+      ],
       version: '1.0.0' as const,
     },
     'standard:connect': {
@@ -394,5 +469,11 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
     name,
     version: '1.0.0' as const,
   };
-  return {accounts, approvals, listeners, signers, wallet};
+  return {
+    accounts,
+    approvals,
+    listeners,
+    signers: signers as readonly TSigner[],
+    wallet,
+  };
 }

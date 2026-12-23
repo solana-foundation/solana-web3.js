@@ -214,6 +214,9 @@ importers:
       '@solana/wallet-standard-util':
         specifier: 'catalog:'
         version: 1.2.0(typescript@5.9.3)
+      '@solana/web3.js-signature-schemes':
+        specifier: workspace:*
+        version: link:../web3.js-signature-schemes
       '@wallet-standard/errors':
         specifier: ^0.1.2
         version: 0.1.2
