@@ -34,6 +34,6 @@ Fund the printed address on that cluster (if it has a faucet, with `solana airdr
 agent-browser --init-script wallet.js open http://localhost:3000
 ```
 
-Select **Test Wallet**, connect and click **Send V2 Transaction**. The page shows the account's signature scheme as `ml-dsa-44` and marks every other signing and sending button as not supported.
+Select **Test Wallet**, connect and click **Send V2 Transaction**. The page shows the account's signature scheme as `ml-dsa-44`. **Sign Offchain Message** and **Sign In (Offchain)** work too: they sign version 2 offchain messages, which need no particular cluster, and report the signature's scheme and length. Every other signing and sending button, **Sign In** included, is marked as not supported.
 
 The example imports `TransactionV2` from the private workspace package [`@solana/web3.js-transaction-v2`](../../packages/web3.js-transaction-v2); an application gets the class from the [experimental build](../../docs/experimental.md) of `@solana/web3.js` instead.

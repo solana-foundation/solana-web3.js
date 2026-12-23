@@ -1,9 +1,16 @@
 import {
   ML_DSA_44_SIGNATURE_SCHEME,
   createTypedSigner,
+  getAddressEncoder,
   type TypedSigner,
 } from '@solana/kit';
 import {ML_DSA_44} from '@solana/web3.js-signature-schemes';
+
+export type MlDsa44Signer = TypedSigner &
+  Readonly<{
+    /** Signs `bytes` with the signer's 32-byte address as the context string. */
+    signBytes: (bytes: Uint8Array) => Promise<Uint8Array>;
+  }>;
 
 /**
  * A Kit signer for the ML-DSA-44 account that SIMD-0759 derives from a 32-byte
@@ -11,7 +18,7 @@ import {ML_DSA_44} from '@solana/web3.js-signature-schemes';
  */
 export async function createMlDsa44Signer(
   seed: Uint8Array,
-): Promise<TypedSigner> {
+): Promise<MlDsa44Signer> {
   if (seed.length !== 32) {
     throw new Error(`An ML-DSA-44 seed must be 32 bytes (got ${seed.length}).`);
   }
@@ -25,7 +32,7 @@ export async function createMlDsa44Signer(
   const {publicKey, secretKey} = await ML_DSA_44.generateKeyPair(
     new Uint8Array(xi),
   );
-  return await createTypedSigner({
+  const signer = await createTypedSigner({
     publicKey,
     scheme: ML_DSA_44_SIGNATURE_SCHEME,
     sign: (message, context) =>
@@ -34,5 +41,10 @@ export async function createMlDsa44Signer(
         secretKey,
         new Uint8Array(context),
       ),
+  });
+  const context = new Uint8Array(getAddressEncoder().encode(signer.address));
+  return Object.freeze({
+    ...signer,
+    signBytes: (bytes: Uint8Array) => ML_DSA_44.sign(bytes, secretKey, context),
   });
 }

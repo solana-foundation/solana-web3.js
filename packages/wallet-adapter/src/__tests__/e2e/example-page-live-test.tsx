@@ -62,6 +62,8 @@ describe('example page on a live surfnet', () => {
         'standard:events',
         'solana:signTransaction',
         'solana:signAndSendTransaction',
+        'solana:signIn',
+        'solana:signOffchainMessage',
         'solana:typedSigner',
       ],
       name: 'ML-DSA-44 wallet',
@@ -158,10 +160,13 @@ describe('example page on a live surfnet', () => {
     await expectSuccess('Sign Message', /^Message signature: /);
     await expectSuccess(
       'Sign Offchain Message',
-      /^Offchain message signature: /,
+      /^Offchain message signature: [1-9A-HJ-NP-Za-km-z]{64,}/,
     );
     await expectSuccess('Sign In', /^Message signature: /);
-    await expectSuccess('Sign In (Offchain)', /^Message signature: /);
+    await expectSuccess(
+      'Sign In (Offchain)',
+      /^Message signature: [1-9A-HJ-NP-Za-km-z]{64,}/,
+    );
     await expectSuccess('Sign Transaction', /Transaction signature valid!/);
 
     await expectSuccess('Send Transaction', /Transaction successful!/);
@@ -205,16 +210,14 @@ describe('example page on a live surfnet', () => {
     expect(button('Send Legacy Transaction').disabled).toBe(false);
   });
 
-  it('offers only v2 sending on an ML-DSA-44 wallet', async () => {
+  it('signs offchain and offers only v2 sending on an ML-DSA-44 wallet', async () => {
     renderPage();
     await connectTo('ML-DSA-44 wallet');
 
     expect(featureRow('Signature Scheme')).toBe('ml-dsa-44');
     for (const name of [
       /Sign Message \(not supported\)/,
-      /Sign Offchain Message \(not supported\)/,
       /Sign In \(not supported\)/,
-      /Sign In \(Offchain\) \(not supported\)/,
       /Sign Transaction \(not supported\)/,
       /Send Transaction \(not supported\)/,
       /Send Legacy Transaction \(not supported\)/,
@@ -224,6 +227,15 @@ describe('example page on a live surfnet', () => {
       expect(button(name).disabled).toBe(true);
     }
     expect(button('Send V2 Transaction').disabled).toBe(false);
+
+    await expectSuccess(
+      'Sign Offchain Message',
+      /^Offchain message signature: ml-dsa-44, 2420 bytes/,
+    );
+    await expectSuccess(
+      'Sign In (Offchain)',
+      /^Message signature: ml-dsa-44, 2420 bytes/,
+    );
   });
 
   function featureRow(name: string): string {
@@ -239,6 +251,7 @@ describe('example page on a live surfnet', () => {
 
     expect(featureRow('Full wallet')).toBe('✓✓✓✗✓✓✗✓✓✓✓✗');
     expect(featureRow('Legacy-only wallet')).toBe('✓✗✗✗✓✗✗✗✗✗✗✗');
+    expect(featureRow('ML-DSA-44 wallet')).toBe('✗✗✗✓✓✓✗✗✓✓✓✓');
 
     const {wallet} = await createTestWallet({
       features: ['standard:connect', 'solana:signMessage'],

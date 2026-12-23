@@ -6,5 +6,11 @@ export type {
 export * from './errors.js';
 export * from './types.js';
 export * from './typed-signer.js';
+export {verifySignOffchainMessage} from './offchain-message.js';
+export type {
+  SolanaOffchainMessageVersion,
+  SolanaSignOffchainMessageInput,
+  SolanaSignOffchainMessageOutput,
+} from './offchain-message.js';
 export {isVersionedTransaction} from './transactions.js';
 export {verifySignIn} from './sign-in.js';

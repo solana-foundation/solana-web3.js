@@ -134,7 +134,8 @@ export default function WalletFeaturesPage() {
         </li>
         <li>
           <strong>SIWS</strong> Sign In With Solana (<code>solana:signIn</code>
-          ); <strong>SIWS Offchain</strong> requires feature version 1.1.0
+          ); <strong>SIWS Offchain</strong> requires feature version 1.1.0 or
+          2.x
         </li>
         <li>
           <strong>Typed Signer</strong> accounts described by signature scheme (

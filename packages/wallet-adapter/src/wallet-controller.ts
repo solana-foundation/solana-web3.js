@@ -2,6 +2,7 @@ import {
   bytesEqual,
   createClient,
   getAddressDecoder,
+  getAddressEncoder,
   getBase58Decoder,
   isSolanaError,
   isTransactionPartialSigner,
@@ -18,12 +19,16 @@ import {
 import type {
   SolanaSignAndSendTransactionFeature,
   SolanaSignInInput,
-  SolanaSignOffchainMessageFeature,
+  SolanaSignInOutput,
   SolanaSignTransactionFeature,
 } from '@solana/wallet-standard-features';
 import {PublicKey, type Connection} from '@solana/web3.js';
-import {getWalletAccountFeature} from '@wallet-standard/ui';
-import {getWalletAccountForUiWalletAccount} from '@wallet-standard/ui-registry';
+import {getWalletAccountFeature, getWalletFeature} from '@wallet-standard/ui';
+import {
+  getOrCreateUiWalletForStandardWallet,
+  getWalletAccountForUiWalletAccount,
+  getWalletForHandle,
+} from '@wallet-standard/ui-registry';
 
 import {
   WalletConfigError,
@@ -40,6 +45,13 @@ import {
   WalletSignTransactionError,
 } from './errors.js';
 import {
+  copyBytes,
+  verifySignOffchainMessage,
+  type SolanaSignOffchainMessageInput,
+  type SolanaSignOffchainMessageOutput,
+} from './offchain-message.js';
+import {verifySignIn} from './sign-in.js';
+import {
   assertCallerSignaturesPreserved,
   callerAuthorization,
   isTransactionV2,
@@ -55,8 +67,12 @@ import {
 import {
   WalletReadyState,
   type SendTransactionOptions,
+  type SignInV2Input,
+  type SignInV2Output,
   type SignOffchainMessageOptions,
   type SignOffchainMessageOutput,
+  type SignOffchainMessageV2Options,
+  type SignOffchainMessageV2Output,
   type UiWallet,
   type UiWalletAccount,
   type Wallet,
@@ -119,6 +135,14 @@ export interface WalletControllerOptions extends WalletPluginConfig {
   onError?: (error: WalletError, adapter?: Wallet['adapter']) => void;
 }
 
+/** The `solana:signOffchainMessage` feature of an account, including version 2 messages. */
+type OffchainMessageFeature = {
+  readonly supportedMessageVersions: readonly number[];
+  signOffchainMessage(
+    input: SolanaSignOffchainMessageInput,
+  ): Promise<readonly SolanaSignOffchainMessageOutput[]>;
+};
+
 const addressDecoder = getAddressDecoder();
 const base58 = getBase58Decoder();
 
@@ -149,6 +173,19 @@ function superseded(error: unknown): boolean {
   );
 }
 
+/** Version 2 of `solana:signIn` signs in only with an offchain message, and is outside Kit's plugin. */
+function hasSignInVersion2(wallet: UiWallet): boolean {
+  if (!wallet.features.includes('solana:signIn')) return false;
+  try {
+    const {version} = getWalletFeature(wallet, 'solana:signIn') as {
+      version: string;
+    };
+    return version.startsWith('2.');
+  } catch {
+    return false;
+  }
+}
+
 /** v1 refused transaction versions the wallet does not advertise instead of letting the wallet fail. */
 function assertSupportedVersions(
   account: UiWalletAccount,
@@ -177,9 +214,11 @@ function assertSupportedVersions(
  * isn't one or the description doesn't match it. The bump isn't checked against the address:
  * validators do that when they verify a typed signature.
  */
-function readTypedSigner(account: UiWalletAccount): SolanaTypedSigner | null {
+function readTypedSigner(
+  account: UiWalletAccount,
+  publicKey = account.publicKey,
+): SolanaTypedSigner | null {
   if (!account.features.includes(SolanaTypedSigner)) return null;
-  const {publicKey} = account;
   try {
     const feature = getWalletAccountFeature(
       account,
@@ -221,6 +260,8 @@ export function createWalletController({
   const namespace = client.wallet;
   // `undefined` follows the active (or restored) connection; `null` is an explicit deselection, as in v1.
   let selectedName: string | null | undefined;
+  // Counts the requests that change the connection, so a sign-in can tell that a newer one replaced it.
+  let latestRequest = 0;
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const listener of listeners) listener();
@@ -256,7 +297,9 @@ export function createWalletController({
   function resolve(name = selectedName): UiWallet | undefined {
     const state = namespace.getState();
     if (name === undefined) {
-      const account = state.connected?.account ?? state.reconnectingTo;
+      // The plugin's wallet list can lack the connected account until the wallet emits `change`.
+      if (state.connected) return state.connected.wallet;
+      const account = state.reconnectingTo;
       return account
         ? state.wallets.find(wallet => wallet.accounts.includes(account))
         : undefined;
@@ -292,6 +335,7 @@ export function createWalletController({
       }
       target = selectedWallet();
       if (active()?.wallet.name === target.name) return;
+      latestRequest++;
       await namespace.connect(target);
     } catch (error) {
       if (superseded(error)) throw error;
@@ -303,6 +347,7 @@ export function createWalletController({
   }
   async function disconnect(): Promise<void> {
     const target = active()?.wallet;
+    latestRequest++;
     select(null);
     try {
       await namespace.disconnect();
@@ -313,11 +358,118 @@ export function createWalletController({
       );
     }
   }
-  async function signIn(input?: SolanaSignInInput) {
+  async function signInWithVersion2(
+    target: UiWallet,
+    input: SolanaSignInInput | SignInV2Input | undefined,
+  ): Promise<SolanaSignInOutput | SignInV2Output> {
+    const messageVersion: number | undefined =
+      input?.useOffchainMessage?.messageVersion;
+    if (!input || (messageVersion !== 1 && messageVersion !== 2)) {
+      throw new Error(
+        'This wallet signs in only with an offchain message: set `useOffchainMessage.messageVersion` to 1 or 2.',
+      );
+    }
+    const feature = getWalletFeature(target, 'solana:signIn') as {
+      signIn(
+        input: SolanaSignInInput | SignInV2Input,
+      ): Promise<readonly (SolanaSignInOutput | SignInV2Output)[]>;
+    };
+    // The wallet gets its own copy, so it can't change what its output is checked against.
+    const copyInput = () =>
+      ({
+        ...input,
+        ...(input.resources && {resources: [...input.resources]}),
+        useOffchainMessage: {messageVersion},
+      }) as SolanaSignInInput | SignInV2Input;
+    const expected = copyInput();
+    const request = ++latestRequest;
+    const assertLatest = () => {
+      if (request !== latestRequest) {
+        throw new DOMException(
+          'Wallet sign-in was superseded by a newer connect, sign-in or disconnect',
+          'AbortError',
+        );
+      }
+    };
+    const outputs = await feature.signIn(copyInput());
+    assertLatest();
+    if (outputs.length !== 1) {
+      throw new Error('The wallet must return exactly one sign-in output.');
+    }
+    const {
+      account: {address},
+      signature,
+      signatureType,
+      signedMessage,
+      signedMessageFormat,
+    } = outputs[0]!;
+    const mismatch = "The wallet's sign-in output does not match the request.";
+    // Version 2 of the feature states the scheme and format of what it signed, version 1 messages included.
+    if (
+      signatureType === undefined ||
+      signedMessageFormat?.kind !== 'offchainMessage' ||
+      signedMessageFormat.messageVersion !== messageVersion
+    ) {
+      throw new Error(mismatch);
+    }
+    // The wallet may expose the account only once it has signed, so it is read from the wallet.
+    const account = getOrCreateUiWalletForStandardWallet(
+      getWalletForHandle(target),
+    ).accounts.find(candidate => candidate.address === address);
+    if (!account) {
+      throw new Error('The signed-in account is not available in the wallet.');
+    }
+    // The wallet can overwrite its key at any time, so every check of the key reads one copy of it.
+    const publicKey = copyBytes(account.publicKey);
+    if (!publicKey) throw new Error(mismatch);
+    const typedSigner = readTypedSigner(account, publicKey) ?? undefined;
+    if (!typedSigner && account.features.includes(SolanaTypedSigner)) {
+      throw new Error(
+        "The wallet's typed signer does not match the signed-in account.",
+      );
+    }
+    // A value that isn't a `Uint8Array` is copied as `null`, which never verifies.
+    const output = {
+      account: {...account, publicKey},
+      signature: copyBytes(signature),
+      signatureType,
+      signedMessage: copyBytes(signedMessage),
+      signedMessageFormat: {
+        kind: 'offchainMessage' as const,
+        messageVersion,
+      },
+    } as SolanaSignInOutput | SignInV2Output;
+    const verified = await verifySignIn(expected, output, typedSigner);
+    assertLatest();
+    if (!verified) throw new Error(mismatch);
+    namespace.selectAccount(account);
+    // Selecting notifies subscribers, during which the wallet can change its accounts. The caller
+    // gets the selected account only if it has the address and key that were verified.
+    const connected = active()?.account;
+    if (
+      connected?.address !== address ||
+      !bytesEqual(connected.publicKey, publicKey)
+    ) {
+      throw new Error(mismatch);
+    }
+    return {...output, account: connected};
+  }
+  function signIn(input: SignInV2Input): Promise<SignInV2Output>;
+  function signIn(input?: SolanaSignInInput): Promise<SolanaSignInOutput>;
+  async function signIn(input?: SolanaSignInInput | SignInV2Input) {
     let target: UiWallet | undefined;
     try {
       target = selectedWallet();
-      return await namespace.signIn(target, input ?? {});
+      if (hasSignInVersion2(target)) {
+        return await signInWithVersion2(target, input);
+      }
+      if (input?.useOffchainMessage?.messageVersion === 2) {
+        throw new Error(
+          'This wallet does not sign in with a version 2 offchain message.',
+        );
+      }
+      latestRequest++;
+      return await namespace.signIn(target, (input ?? {}) as SolanaSignInInput);
     } catch (error) {
       if (superseded(error)) throw error;
       throw report(
@@ -350,10 +502,18 @@ export function createWalletController({
   }
   const canSignOffchainMessages = () =>
     active()?.account.features.includes('solana:signOffchainMessage') ?? false;
+  function signOffchainMessage(
+    message: string,
+    options: SignOffchainMessageV2Options,
+  ): Promise<SignOffchainMessageV2Output>;
+  function signOffchainMessage(
+    message: string,
+    options?: SignOffchainMessageOptions,
+  ): Promise<SignOffchainMessageOutput>;
   async function signOffchainMessage(
     message: string,
-    options: SignOffchainMessageOptions = {},
-  ): Promise<SignOffchainMessageOutput> {
+    options: SignOffchainMessageOptions | SignOffchainMessageV2Options = {},
+  ): Promise<SignOffchainMessageOutput | SignOffchainMessageV2Output> {
     const connected = active();
     try {
       if (!connected || !canSignOffchainMessages()) {
@@ -361,25 +521,45 @@ export function createWalletController({
           'The connected wallet cannot sign offchain messages.',
         );
       }
+      const {version = 1} = options;
+      if (version !== 1 && version !== 2) {
+        throw new RangeError('The offchain message version must be 1 or 2.');
+      }
+      // Only an Ed25519 account has a 32-byte public key.
+      if (version === 1 && connected.account.publicKey.length !== 32) {
+        throw new WalletNotReadyError(
+          'An ML-DSA-44 account signs only version 2 offchain messages: pass `version: 2`.',
+        );
+      }
       const feature = getWalletAccountFeature(
         connected.account,
         'solana:signOffchainMessage',
-      ) as SolanaSignOffchainMessageFeature['solana:signOffchainMessage'];
-      if (!feature.supportedMessageVersions.includes(1)) {
+      ) as OffchainMessageFeature;
+      if (!feature.supportedMessageVersions.includes(version)) {
         throw new WalletNotReadyError(
-          'The wallet does not support version 1 offchain messages.',
+          `The wallet does not support version ${version} offchain messages.`,
         );
       }
-      const requiredSigners = options.requiredSigners?.map(publicKey => {
+      assertTypedSignerMatches(connected.account);
+      for (const publicKey of options.requiredSigners ?? []) {
         if (publicKey.length !== 32) {
           throw new RangeError('Required signer public keys must be 32 bytes.');
         }
-        return addressDecoder.decode(publicKey);
-      });
+      }
       const address = connected.account.address as Address;
+      if (version === 2) {
+        return await signOffchainMessageV2(
+          feature,
+          connected.account,
+          message,
+          options.requiredSigners ?? [getAddressEncoder().encode(address)],
+        );
+      }
       const {content, signatures} = await namespace.signOffchainMessage({
         message,
-        requiredSigners,
+        requiredSigners: options.requiredSigners?.map(publicKey =>
+          addressDecoder.decode(publicKey),
+        ),
         version: 1,
       });
       return {signature: signatures[address]!, signedOffchainMessage: content};
@@ -393,6 +573,46 @@ export function createWalletController({
         connected?.wallet,
       );
     }
+  }
+  /** Kit's plugin signs version 1 offchain messages only, so this calls the feature. */
+  async function signOffchainMessageV2(
+    feature: OffchainMessageFeature,
+    account: UiWalletAccount,
+    message: string,
+    signers: NonNullable<SignOffchainMessageOptions['requiredSigners']>,
+  ): Promise<SignOffchainMessageV2Output> {
+    const typedSigner = getSnapshot().typedSigner ?? undefined;
+    const requiredSigners = signers.map(signer => Uint8Array.from(signer));
+    const outputs = await feature.signOffchainMessage({
+      account: getWalletAccountForUiWalletAccount(account),
+      message,
+      messageVersion: 2,
+      // A copy, so the wallet can't change what its output is checked against.
+      requiredSigners: requiredSigners.map(signer => signer.slice()),
+    });
+    if (outputs.length !== 1) {
+      throw new Error(
+        'The wallet must return exactly one offchain message output.',
+      );
+    }
+    const {signedOffchainMessage, signature, signatureType} = outputs[0]!;
+    // A value that isn't a `Uint8Array` is copied as `null`, which never verifies.
+    const output = {
+      signature: copyBytes(signature),
+      signatureType,
+      signedOffchainMessage: copyBytes(signedOffchainMessage),
+    } as SolanaSignOffchainMessageOutput;
+    const verified = await verifySignOffchainMessage(
+      {account, message, messageVersion: 2, requiredSigners},
+      output,
+      typedSigner,
+    );
+    if (!verified) {
+      throw new Error(
+        "The wallet's offchain message output does not match the request.",
+      );
+    }
+    return output as SignOffchainMessageV2Output;
   }
   function assertTypedSignerMatches(account: UiWalletAccount) {
     if (
@@ -614,7 +834,11 @@ export function createWalletController({
         supportedTransactionVersions:
           connected?.supportedTransactionVersions ?? null,
         supportsSignInWithOffchainMessage: selected
-          ? supportsSignInWithOffchainMessage(selected)
+          ? supportsSignInWithOffchainMessage(selected) ||
+            hasSignInVersion2(selected)
+          : false,
+        supportsSignInWithOffchainMessageVersion2: selected
+          ? hasSignInVersion2(selected)
           : false,
         typedSigner,
         wallet: connected
@@ -636,6 +860,7 @@ export function createWalletController({
     connect,
     disconnect,
     dispose() {
+      latestRequest++;
       unsubscribe();
       listeners.clear();
       client[Symbol.dispose]();
