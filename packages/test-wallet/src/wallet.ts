@@ -479,11 +479,5 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
     name,
     version: '1.0.0' as const,
   };
-  return {
-    accounts,
-    approvals,
-    listeners,
-    signers,
-    wallet,
-  };
+  return {accounts, approvals, listeners, signers, wallet};
 }

@@ -627,6 +627,40 @@ it('refuses wallet output that drops a signature the caller applied before sendi
   expect(sendRawTransaction).toHaveBeenCalledTimes(1);
 });
 
+it('submits what the caller authorized when the transaction changes while the wallet is asked', async () => {
+  const {owner, transaction, signTransaction} = await signingWallet();
+  const extra = await Keypair.generate();
+  transaction.add(
+    SystemProgram.transfer({
+      fromPubkey: extra.publicKey,
+      lamports: 1n,
+      toPubkey: transaction.feePayer!,
+    }),
+  );
+  await transaction.partialSign(extra);
+  const message = transaction.serializeMessage();
+  const cosignature = transaction.signatures[1]!.signature;
+  const expectedSignature = getBase58Decoder().decode(SIGNATURE);
+  const sendRawTransaction = vi.fn(
+    async (_bytes: Uint8Array) => expectedSignature,
+  );
+  const sign = signTransaction.getMockImplementation()!;
+  signTransaction.mockImplementationOnce(async input => {
+    transaction.recentBlockhash =
+      'SysvarC1ock11111111111111111111111111111111' as Blockhash;
+    return await sign(input);
+  });
+
+  expect(
+    await owner.sendTransaction(transaction, {
+      sendRawTransaction,
+    } as unknown as Connection),
+  ).toBe(expectedSignature);
+  const sent = Transaction.from(sendRawTransaction.mock.calls[0]![0]);
+  expect(sent.serializeMessage()).toEqual(message);
+  expect(sent.signatures[1]!.signature).toEqual(cosignature);
+});
+
 it('refuses wallet output whose message no longer requires a caller-supplied signer', async () => {
   const {owner, transaction, signTransaction} = await signingWallet();
   const extra = await Keypair.generate();

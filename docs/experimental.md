@@ -23,4 +23,5 @@ What `@solana/web3.js@experimental` adds to and changes from the regular v3 rele
 
 - [`TransactionV2` and `MlDsa44Keypair`](../packages/web3.js-transaction-v2/README.md): usage, wire format and what is unsettled
 - [Signature schemes](../packages/web3.js-signature-schemes/README.md)
+- [Wallet adapter](../packages/wallet-adapter/README.md#v2-transactions-and-typed-signers): v2 transactions and ML-DSA-44 accounts from a connected wallet
 - [Example script](../examples/pq/README.md) that sends a v2 transaction on edgenet

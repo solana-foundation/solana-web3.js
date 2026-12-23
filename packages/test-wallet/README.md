@@ -24,6 +24,8 @@ agent-browser --init-script wallet.js open http://localhost:3000
 
 The wallet shows up as **Test Wallet** in any dApp that discovers wallets through the Wallet Standard registry, such as [`examples/wallet-adapter`](../../examples/wallet-adapter) (run it with `NEXT_PUBLIC_RPC_URL=http://127.0.0.1:8899`).
 
+The default Ed25519 account signs legacy, v0, v1 and v2 transactions, and v2 needs an RPC that supports it.
+
 | Option              | Default                 | Description                                                             |
 | ------------------- | ----------------------- | ----------------------------------------------------------------------- |
 | `--keypair <path>`  | a fresh keypair         | Solana CLI keypair JSON                                                 |
@@ -67,7 +69,7 @@ The Wallet Standard has no ML-DSA-44 support, so the wallet follows a [draft](ht
 - `solana:signTransaction` and `solana:signAndSendTransaction` have version `2.0.0` when they support v2 transactions.
 - The `signature` that `solana:signAndSendTransaction` returns for a v2 transaction is the 32-byte transaction ID followed by 32 bytes of `0xff`.
 
-Not implemented: signing messages, signing in and signing offchain messages with an ML-DSA-44 account, which all reject, and the draft's rules for which messages `solana:signMessage` must reject.
+Not implemented: signing messages, signing in and signing offchain messages with an ML-DSA-44 account, which all reject, and the rules the draft adds for `solana:signMessage`, `solana:signIn` and `solana:signOffchainMessage`.
 
 ## Tests
 

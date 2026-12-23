@@ -20,6 +20,7 @@ import {testController} from './helpers.js';
 
 const BLOCKHASH = '11111111111111111111111111111111' as Blockhash;
 const mlDsaSigner = await createMlDsa44Signer(new Uint8Array(32).fill(2));
+const onCurveAddress = (await generateKeyPairSigner()).address;
 
 type TestWalletOptions = NonNullable<Parameters<typeof createTestWallet>[0]>;
 
@@ -160,6 +161,7 @@ describe('typed signer accounts', () => {
       {address: 'bad address'},
     ],
     ['has a 32-byte key', () => ({}), {publicKey: new Uint8Array(32)}],
+    ['has an on-curve address', () => ({}), {address: onCurveAddress}],
     [
       'throws',
       () => {
@@ -355,17 +357,21 @@ describe('v2 transactions', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(sendRawTransaction).not.toHaveBeenCalled();
 
-    vi.spyOn(
+    const send = vi.spyOn(
       wallet.features['solana:signAndSendTransaction']!,
       'signAndSendTransaction',
-    ).mockResolvedValueOnce([{signature: new Uint8Array(64).fill(7)}]);
-    await expect(
-      owner.sendTransaction(transaction, connection),
-    ).rejects.toMatchObject({
-      message:
-        'The wallet returned an invalid v2 transaction ID. It may already have submitted the transaction.',
-      name: 'WalletSendTransactionError',
-    });
+    );
+    // A wrong tail, and an ID without its padding.
+    for (const length of [64, 32]) {
+      send.mockResolvedValueOnce([{signature: new Uint8Array(length).fill(7)}]);
+      await expect(
+        owner.sendTransaction(transaction, connection),
+      ).rejects.toMatchObject({
+        message:
+          'The wallet returned an invalid v2 transaction ID. It may already have submitted the transaction.',
+        name: 'WalletSendTransactionError',
+      });
+    }
   });
 
   it.each(['Ed25519', 'ML-DSA-44'])(

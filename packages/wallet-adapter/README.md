@@ -141,7 +141,7 @@ if (publicKey && supportedTransactionVersions?.has(2)) {
 }
 ```
 
-- `sendTransaction` resolves to the transaction ID, 64 lowercase hex characters equal to `transaction.id`, which `connection.confirmTransaction` accepts. It doesn't fill in the fee payer or blockhash.
+- `sendTransaction` resolves to the transaction ID, 64 lowercase hex characters, which `connection.confirmTransaction` accepts. The ID equals `transaction.id` unless the wallet changed the transaction. `sendTransaction` doesn't fill in the fee payer or blockhash.
 - `sendTransaction` rejects `options.signers`. Apply other signatures with `transaction.partialSign` first; when the wallet only signs, the call rejects unless they come back unchanged, as for other transactions.
 - `signTransaction` and `signAllTransactions` return new `TransactionV2`s with the size limit of the input, but Kit's wallet signer refuses a signed v2 transaction larger than 8,192 bytes whatever that limit is. The wallet's ML-DSA-44 signature adds 3,669 bytes to the serialized size of the unsigned transaction.
 - `isVersionedTransaction` is `false` for a v2 transaction.
@@ -154,17 +154,17 @@ const {typedSigner} = useWallet();
 // {signatureScheme: 'ml-dsa-44', address, publicKey, bump}
 ```
 
-It is `null` while disconnected, for an account that doesn't list the `solana:typedSigner` feature, and when the wallet's description of a connected account doesn't match it. In that last case the three transaction operations reject with `WalletNotReadyError`. An ML-DSA-44 account whose description is missing or has another address, public key or scheme never connects at all; one whose `bump` is invalid connects with a `null` `typedSigner`.
+It is `null` while disconnected, for an account that doesn't list the `solana:typedSigner` feature, and when the wallet's description of a connected account doesn't match it. In that last case the three transaction operations reject with `WalletNotReadyError`. The message operations and `signer` are not blocked, although the draft forbids using such an account. An ML-DSA-44 account whose description is missing or has another address, public key or scheme never connects at all; one whose `bump` is invalid connects with a `null` `typedSigner`.
 
 ### Wallet Standard assumptions
 
-- A wallet supports v2 transactions when `supportedTransactionVersions` of `solana:signTransaction` or `solana:signAndSendTransaction` contains `2`. The version of the feature is not checked.
-- An ML-DSA-44 account lists `solana:typedSigner`, and the wallet's feature of that name describes it with `getTypedSigner(address)`. The adapter doesn't check that the public key and bump derive the address; validators do.
+- An operation accepts a v2 transaction when `supportedTransactionVersions` of the Wallet Standard feature it uses contains `2`. The version of the feature is not checked.
+- An ML-DSA-44 account lists `solana:typedSigner`, and the wallet's feature of that name describes it with `getTypedSigner(address)`. The adapter doesn't check that the public key and bump derive the address. Validators check it when the account signs a transaction, so derive the address yourself before relying on it in any other way, such as sending funds to it or accepting a signature by `publicKey` as proof of `address`.
 - The wallet receives each missing signature as an Ed25519 typed signature of 64 zero bytes, whatever the scheme of its signer.
 - `solana:signAndSendTransaction` returns the 32-byte ID of a v2 transaction followed by 32 bytes of `0xff`. Any other output is rejected.
-- `signMessage`, `signOffchainMessage` and `signIn` work as described above, which only Ed25519 accounts support. The adapter doesn't enforce that. It relies on the wallet not listing `solana:signMessage` for an ML-DSA-44 account, and rejecting plain-text sign-in and version 1 offchain messages for one, as the draft requires.
+- `signMessage`, `signOffchainMessage` and `signIn` work as described above, which only Ed25519 accounts support. For an ML-DSA-44 account, `signOffchainMessage` and sign-in over an off-chain message reject on their own, because they verify an Ed25519 signature against the account address. For `signMessage` and plain-text sign-in the adapter relies on the wallet not listing `solana:signMessage` for such an account, and rejecting plain-text sign-in for one, as the draft requires.
 
-The released `@solana/kit-plugin-wallet` drops every account whose address doesn't encode its public key, so ML-DSA-44 accounts don't connect with it. This workspace [patches](../../patches/@solana__kit-plugin-wallet@0.23.0.patch) it to keep such an account when its address is a valid Solana address, its public key is 1,312 bytes, and `solana:typedSigner` describes it with that address, that public key and the scheme `'ml-dsa-44'`. An application that installs `@solana/wallet-adapter` from npm has to apply the same patch until the plugin supports typed signers. v2 transactions signed by Ed25519 accounts don't need the patch, only a Kit that supports v2.
+The released `@solana/kit-plugin-wallet` drops every account whose address doesn't encode its public key, so ML-DSA-44 accounts don't connect with it. This workspace [patches](../../patches/@solana__kit-plugin-wallet@0.23.0.patch) it to keep such an account when its address is a valid Solana address that is off the Ed25519 curve, its public key is 1,312 bytes, and `solana:typedSigner` describes it with that address, that public key and the scheme `'ml-dsa-44'`. An application that installs `@solana/wallet-adapter` from npm has to apply the same patch until the plugin supports typed signers. v2 transactions signed by Ed25519 accounts don't need the patch, only a Kit that supports v2.
 
 ## Not included
 

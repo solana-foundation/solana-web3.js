@@ -28,7 +28,7 @@ just test-wallet-script --scheme ml-dsa-44 --rpc <v2 cluster RPC URL> --out wall
 NEXT_PUBLIC_RPC_URL=<v2 cluster RPC URL> pnpm --filter @solana/wallet-adapter-example dev
 ```
 
-Fund the printed address on that cluster, then open the example with the script loaded:
+Fund the printed address on that cluster (if it has a faucet, with `solana airdrop 1 <address> --url <v2 cluster RPC URL>`), then open the example with the script loaded:
 
 ```shell
 agent-browser --init-script wallet.js open http://localhost:3000

@@ -1,10 +1,5 @@
 import type {Transaction as KitTransaction} from '@solana/kit';
-import {
-  bytesEqual,
-  getBase16Decoder,
-  getTransactionCodec,
-  signatureBytes,
-} from '@solana/kit';
+import {bytesEqual, getBase16Decoder, getTransactionCodec} from '@solana/kit';
 import {
   SystemInstruction,
   SystemProgram,
@@ -215,10 +210,9 @@ export function assertCallerSignaturesPreserved(
  * of the ID followed by 32 bytes of `0xff`, which pad it to the length of a signature.
  */
 export function transactionIdFromOutput(output: Uint8Array): TransactionId {
-  const bytes = signatureBytes(output);
-  if (bytes.subarray(32).some(byte => byte !== 0xff))
+  if (output.length !== 64 || output.subarray(32).some(byte => byte !== 0xff))
     throw new Error(
       'The wallet returned an invalid v2 transaction ID. It may already have submitted the transaction.',
     );
-  return getBase16Decoder().decode(bytes.subarray(0, 32));
+  return getBase16Decoder().decode(output.subarray(0, 32));
 }
