@@ -1,8 +1,11 @@
 'use client';
 
-import {useWallet} from '@solana/wallet-adapter';
+import {SolanaTypedSigner, useWallet} from '@solana/wallet-adapter';
 
 export function SignatureScheme() {
-  const {connected, typedSigner} = useWallet();
-  return connected ? (typedSigner?.signatureScheme ?? 'ed25519') : '—';
+  const {account, typedSigner} = useWallet();
+  if (!account) return '—';
+  return account.features.includes(SolanaTypedSigner)
+    ? (typedSigner?.signatureScheme ?? 'unknown')
+    : 'ed25519';
 }

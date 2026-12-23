@@ -16,6 +16,7 @@ export function SendV2Transaction() {
   const supported = supportsTransactionVersion(supportedTransactionVersions, 2);
 
   const onClick = async () => {
+    let transactionId: string | undefined;
     try {
       if (!publicKey) throw new Error('Wallet not connected!');
       if (!supported)
@@ -38,7 +39,7 @@ export function SendV2Transaction() {
         .setLoadedAccountsDataSizeLimit(1024 * 1024)
         .setPriorityFeeLamports(1_000n);
 
-      const transactionId = await sendTransaction(transaction, connection, {
+      transactionId = await sendTransaction(transaction, connection, {
         minContextSlot,
       });
 
@@ -47,11 +48,11 @@ export function SendV2Transaction() {
         lastValidBlockHeight,
         signature: transactionId,
       });
-      if (status.err)
-        throw new Error(`${transactionId} ${JSON.stringify(status.err)}`);
+      if (status.err) throw new Error(JSON.stringify(status.err));
       notify('success', `Transaction successful! ${transactionId}`);
     } catch (error) {
-      notify('error', `Transaction failed! ${(error as Error).message}`);
+      const sent = transactionId ? ` ${transactionId}` : '';
+      notify('error', `Transaction failed!${sent} ${(error as Error).message}`);
     }
   };
 

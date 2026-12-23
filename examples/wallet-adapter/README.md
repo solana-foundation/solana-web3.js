@@ -19,7 +19,7 @@ pnpm --filter @solana/wallet-adapter-example dev
 
 > Experimental. See [v2 transactions and typed signers](../../packages/wallet-adapter/README.md#v2-transactions-and-typed-signers) for what the adapter supports.
 
-**Send V2 Transaction** needs a cluster whose validators implement [SIMD-0759](https://github.com/solana-foundation/solana-improvement-documents/pull/759), which the default clusters and a local surfnet do not. The [test wallet](../../packages/test-wallet) provides the ML-DSA-44 account. After the builds above, generate its init script and serve the example against the same cluster:
+**Send V2 Transaction** needs a cluster whose validators implement [SIMD-0759](https://github.com/solana-foundation/solana-improvement-documents/pull/759), which the default clusters and a local surfnet do not. The [test wallet](../../packages/test-wallet) provides the ML-DSA-44 account. `NEXT_PUBLIC_RPC_URL` is read at startup, so stop any dev server that is already running before you run the `dev` command below. After the builds above, generate its init script and serve the example against the same cluster:
 
 ```shell
 just test-wallet-script --scheme ml-dsa-44 --rpc <v2 cluster RPC URL> --out wallet.js
@@ -35,3 +35,5 @@ agent-browser --init-script wallet.js open http://localhost:3000
 ```
 
 Select **Test Wallet**, connect and click **Send V2 Transaction**. The page shows the account's signature scheme as `ml-dsa-44` and marks every other signing and sending button as not supported.
+
+The example imports `TransactionV2` from the private workspace package [`@solana/web3.js-transaction-v2`](../../packages/web3.js-transaction-v2); an application gets the class from the [experimental build](../../docs/experimental.md) of `@solana/web3.js` instead.
