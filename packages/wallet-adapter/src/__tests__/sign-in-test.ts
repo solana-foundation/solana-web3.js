@@ -160,6 +160,7 @@ describe('verifySignIn', () => {
 const mlDsaSigner = await createMlDsa44Signer(new Uint8Array(32).fill(2));
 const otherMlDsaSigner = await createMlDsa44Signer(new Uint8Array(32).fill(3));
 const DOMAIN = [0xff, ...new TextEncoder().encode('solana offchain')];
+const version2 = {useOffchainMessage: {messageVersion: 2 as const}};
 
 function addressBytes(address: Address) {
   return new Uint8Array(getAddressEncoder().encode(address));
@@ -224,7 +225,7 @@ async function version2SignIn(
     signerDescription: SolanaTypedSigner | undefined = typedSigner,
   ) =>
     verifySignIn(
-      {...input, ...changedInput},
+      {...input, ...version2, ...changedInput},
       {...output, ...changedOutput} as SignInV2Output,
       signerDescription,
     );
@@ -234,13 +235,24 @@ async function version2SignIn(
 describe.each(['ed25519', 'ml-dsa-44'] as const)(
   'verifySignIn of a version 2 offchain message signed with %s',
   scheme => {
-    const version2 = {useOffchainMessage: {messageVersion: 2}};
-
-    it('accepts it, whether or not the input names the version and address', async () => {
+    it('accepts it, whether or not the input names the address', async () => {
       const {output, verify} = await version2SignIn(scheme);
       expect(await verify()).toBe(true);
-      expect(await verify({}, version2)).toBe(true);
       expect(await verify({}, {address: output.account.address})).toBe(true);
+    });
+
+    it('verifies the bytes it read, whatever the wallet does to them afterwards', async () => {
+      const {output, verify} = await version2SignIn(scheme);
+      const verified = verify();
+      output.signedMessage.fill(0);
+      expect(await verified).toBe(true);
+    });
+
+    it('rejects a signed message that is an array of numbers', async () => {
+      const {output, verify} = await version2SignIn(scheme);
+      expect(await verify({signedMessage: [...output.signedMessage]})).toBe(
+        false,
+      );
     });
 
     it.each([
@@ -299,7 +311,7 @@ describe.each(['ed25519', 'ml-dsa-44'] as const)(
 
     it('rejects it without the typed signer of the account', async () => {
       const {output} = await version2SignIn(scheme);
-      expect(await verifySignIn(input, output)).toBe(false);
+      expect(await verifySignIn({...input, ...version2}, output)).toBe(false);
     });
   },
 );
@@ -308,10 +320,10 @@ describe('verifySignIn and signature schemes', () => {
   it('accepts an Ed25519 account that does not list solana:typedSigner', async () => {
     const {output} = await version2SignIn('ed25519');
     expect(
-      await verifySignIn(input, {
-        ...output,
-        account: {...output.account, features: []},
-      }),
+      await verifySignIn(
+        {...input, ...version2},
+        {...output, account: {...output.account, features: []}},
+      ),
     ).toBe(true);
   });
 
@@ -403,5 +415,46 @@ describe('verifySignIn and signature schemes', () => {
     ]) {
       expect(await verifySignIn(input, malformed as never)).toBe(false);
     }
+  });
+});
+
+describe('verifySignIn and the message that an input asks for', () => {
+  async function verify(useOffchainMessage: unknown, format: string) {
+    const request = {...input, useOffchainMessage} as never;
+    if (format === 'version 2') {
+      const {output, typedSigner} = await version2SignIn('ed25519');
+      return await verifySignIn(request, output, typedSigner);
+    }
+    if (format === 'version 1') {
+      return await verifySignIn(request, await offchainOutput());
+    }
+    const signedMessage = new TextEncoder().encode(
+      createSignInMessageText({...input, address: signer.address}),
+    );
+    return await verifySignIn(request, {
+      account: account(signer),
+      signature: await signBytes(signer, signedMessage),
+      signedMessage,
+    });
+  }
+
+  it.each([
+    [undefined, 'plain', true],
+    [undefined, 'version 1', true],
+    [undefined, 'version 2', false],
+    [{messageVersion: 1}, 'plain', false],
+    [{messageVersion: 1}, 'version 1', true],
+    [{messageVersion: 1}, 'version 2', false],
+    [{messageVersion: 2}, 'plain', false],
+    [{messageVersion: 2}, 'version 1', false],
+    [{messageVersion: 2}, 'version 2', true],
+    [{messageVersion: 3}, 'plain', false],
+    [{messageVersion: 3}, 'version 1', false],
+    [{messageVersion: 3}, 'version 2', false],
+    [{}, 'plain', false],
+    [null, 'plain', false],
+    [false, 'plain', false],
+  ])('for %o and a %s output resolves %s', async (requested, format, valid) => {
+    expect(await verify(requested, format)).toBe(valid);
   });
 });

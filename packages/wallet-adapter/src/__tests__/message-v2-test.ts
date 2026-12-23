@@ -13,11 +13,12 @@ import {
   type SignInV2Output,
   type SignOffchainMessageOptions,
   type SignOffchainMessageOutput,
+  type SignOffchainMessageV2Options,
   type SignOffchainMessageV2Output,
   type SolanaSignInOutput,
   type WalletContextState,
 } from '../core.js';
-import {testController} from './helpers.js';
+import {standardWallet, testController} from './helpers.js';
 
 const mlDsaSigner = await createMlDsa44Signer(new Uint8Array(32).fill(2));
 const edSigner = await generateKeyPairSigner();
@@ -59,13 +60,20 @@ async function messageWallet(
 
 type MessageWallet = Awaited<ReturnType<typeof messageWallet>>;
 
-async function selected(wallet: MessageWallet) {
+async function selected(
+  wallet: MessageWallet,
+  config: Parameters<typeof testController>[1] = {},
+) {
   const onError = vi.fn();
   const {wallet: other} = await createTestWallet({
     features: ['standard:connect', 'standard:disconnect'],
     name: 'Other wallet',
   });
-  const owner = testController(wallet, {onError, wallets: [wallet, other]});
+  const owner = testController(wallet, {
+    onError,
+    wallets: [wallet, other],
+    ...config,
+  });
   owner.select(wallet.name);
   return {onError, other, owner, wallet};
 }
@@ -98,6 +106,39 @@ function ask<TFeature, TMethod extends keyof TFeature>(
   vi.spyOn(feature as any, method as string).mockImplementationOnce(
     async (request: any) => await sign(change(request)),
   );
+}
+
+/** Lets the wallet sign, then changes what the application passed in, before the output is read. */
+function afterSigning<TFeature, TMethod extends keyof TFeature>(
+  feature: TFeature,
+  method: TMethod,
+  change: () => void,
+) {
+  answer(feature, method, outputs => {
+    change();
+    return outputs;
+  });
+}
+
+/** Keeps the sign-in prompt of the wallet open until the returned function is called. */
+function holdSignIn(wallet: MessageWallet) {
+  const feature = wallet.features['solana:signIn']!;
+  const {signIn} = feature;
+  let release = () => {};
+  vi.spyOn(feature, 'signIn').mockImplementationOnce(
+    async (...inputs: any[]) => {
+      await new Promise<void>(resolve => (release = resolve));
+      return await signIn(...inputs);
+    },
+  );
+  return () => release();
+}
+
+function hideTypedSigners(wallet: MessageWallet) {
+  vi.spyOn(
+    wallet.features['solana:typedSigner']!,
+    'getTypedSigner',
+  ).mockReturnValue(undefined);
 }
 
 function flip(bytes: Uint8Array) {
@@ -260,6 +301,16 @@ describe('signOffchainMessage() with version 2', () => {
       'no signature type',
       ([output]: any[]) => [{...output, signatureType: undefined}],
     ],
+    [
+      'a signature that is not bytes',
+      ([output]: any[]) => [{...output, signature: [...output.signature]}],
+    ],
+    [
+      'a signed message that is not bytes',
+      ([output]: any[]) => [
+        {...output, signedOffchainMessage: [...output.signedOffchainMessage]},
+      ],
+    ],
   ])('rejects an output with %s', async (_, change) => {
     const {owner, wallet} = await connected();
     answer(
@@ -314,6 +365,62 @@ describe('signOffchainMessage() with version 2', () => {
     });
   });
 
+  it.each([0, 3, '2', null])(
+    'rejects version %o before calling the wallet',
+    async version => {
+      const {owner, wallet} = await connected('Ed25519');
+      const sign = vi.spyOn(
+        wallet.features['solana:signOffchainMessage']!,
+        'signOffchainMessage',
+      );
+      await expect(
+        owner.getSnapshot().signOffchainMessage!('hello', {version} as never),
+      ).rejects.toMatchObject({
+        message: 'The offchain message version must be 1 or 2.',
+        name: 'WalletSignOffchainMessageError',
+      });
+      expect(sign).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects a version 1 message when the typed signer does not match the account', async () => {
+    const wallet = await messageWallet('Ed25519');
+    hideTypedSigners(wallet);
+    const sign = vi.spyOn(
+      wallet.features['solana:signOffchainMessage']!,
+      'signOffchainMessage',
+    );
+    const {owner} = await selected(wallet);
+    await owner.connect();
+    await expect(
+      owner.getSnapshot().signOffchainMessage!('hello'),
+    ).rejects.toMatchObject({
+      message:
+        "The wallet's typed signer does not match the connected account.",
+      name: 'WalletNotReadyError',
+    });
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it('checks the output against the required signers as they were passed', async () => {
+    const {owner, wallet} = await connected();
+    const requiredSigners = [
+      addressBytes(mlDsaSigner.address),
+      addressBytes(edSigner.address),
+    ];
+    afterSigning(
+      wallet.features['solana:signOffchainMessage']!,
+      'signOffchainMessage',
+      () => requiredSigners[1]!.fill(0),
+    );
+    await expect(
+      owner.getSnapshot().signOffchainMessage!('hello', {
+        requiredSigners,
+        version: 2,
+      }),
+    ).resolves.toMatchObject({signatureType: 'ml-dsa-44'});
+  });
+
   it('returns bytes that the wallet cannot change', async () => {
     const {owner, wallet} = await connected();
     let returned: any;
@@ -347,7 +454,7 @@ describe('signIn() with solana:signIn 2.0.0', () => {
     ['Ed25519', 1],
     ['Ed25519', 2],
   ] as const)(
-    'signs in an %s account with a version %i offchain message and connects it',
+    'signs in an %s account with a version %i offchain message and selects it',
     async (scheme, messageVersion) => {
       const wallet = await messageWallet(
         scheme === 'Ed25519' ? 'ML-DSA-44' : 'Ed25519',
@@ -371,7 +478,7 @@ describe('signIn() with solana:signIn 2.0.0', () => {
       expect(
         await verifySignIn(request as never, output, snapshot.typedSigner!),
       ).toBe(true);
-      expect(connect).toHaveBeenCalledTimes(1);
+      expect(connect).not.toHaveBeenCalled();
     },
   );
 
@@ -413,6 +520,12 @@ describe('signIn() with solana:signIn 2.0.0', () => {
     ['no signature type', 1, () => ({signatureType: undefined})],
     ['no signed message format', 1, () => ({signedMessageFormat: undefined})],
     ['an account that it does not have', 2, () => ({account: {address: ''}})],
+    ['a signature that is not bytes', 2, o => ({signature: [...o.signature]})],
+    [
+      'a signed message that is not bytes',
+      1,
+      o => ({signedMessage: [...o.signedMessage]}),
+    ],
   ];
   it.each(tampered)(
     'rejects an output with %s',
@@ -507,93 +620,82 @@ describe('signIn() with solana:signIn 2.0.0', () => {
     expect(owner.getSnapshot().connected).toBe(false);
   });
 
-  describe('after a failed sign-in', () => {
-    async function failSignIn(
-      {owner, wallet}: Awaited<ReturnType<typeof selected>>,
-      address: string,
-    ) {
-      answer(wallet.features['solana:signIn']!, 'signIn', ([output]) => [
-        {...output, signature: flip(output.signature)},
+  describe.each([
+    'disconnected',
+    'connected to another wallet',
+    'connected to another account of the wallet',
+  ])('starting %s', start => {
+    async function recorded() {
+      const storage = {
+        getItem: vi.fn(() => null),
+        removeItem: vi.fn(),
+        setItem: vi.fn(),
+      };
+      const context = await selected(await messageWallet('Ed25519'), {
+        autoConnect: false,
+        storage,
+      });
+      const {other, owner, wallet} = context;
+      if (start === 'connected to another wallet') owner.select(other.name);
+      if (start !== 'disconnected') await owner.connect();
+      owner.select(wallet.name);
+      const calls = [other, wallet].flatMap(({features}) => [
+        vi.spyOn(features['standard:connect']!, 'connect'),
+        vi.spyOn(features['standard:disconnect']!, 'disconnect'),
       ]);
-      await expect(
+      storage.setItem.mockClear();
+      storage.removeItem.mockClear();
+      const before = owner.getSnapshot();
+      const snapshots: WalletContextState[] = [];
+      owner.subscribe(() => snapshots.push(owner.getSnapshot()));
+      const signIn = () =>
         owner.getSnapshot().signIn!({
           ...input,
-          address,
+          address: mlDsaSigner.address,
           useOffchainMessage: {messageVersion: 2},
-        }),
-      ).rejects.toBeInstanceOf(WalletSignInError);
+        });
+      return {...context, before, calls, signIn, snapshots, storage};
     }
 
-    it('disconnects when the adapter was disconnected', async () => {
-      const context = await selected(await messageWallet());
-      const disconnect = vi.spyOn(
-        context.wallet.features['standard:disconnect']!,
-        'disconnect',
-      );
-      await failSignIn(context, mlDsaSigner.address);
-      expect(context.owner.getSnapshot()).toMatchObject({
-        account: null,
-        connected: false,
-        selectedWallet: {adapter: {name: context.wallet.name}},
-        status: 'disconnected',
-      });
-      expect(disconnect).toHaveBeenCalledTimes(1);
-    });
-
-    it('returns to the account of another wallet', async () => {
-      const context = await selected(await messageWallet());
-      const {other, owner, wallet} = context;
-      owner.select(other.name);
-      await owner.connect();
-      const {account} = owner.getSnapshot();
-      owner.select(wallet.name);
-      const disconnect = vi.spyOn(
-        other.features['standard:disconnect']!,
-        'disconnect',
-      );
-      await failSignIn(context, mlDsaSigner.address);
-      expect(owner.getSnapshot()).toMatchObject({
+    it('selects the account in one step after a sign-in', async () => {
+      const {calls, owner, signIn, snapshots, storage, wallet} =
+        await recorded();
+      const output = await signIn();
+      expect(snapshots).toEqual([owner.getSnapshot()]);
+      expect(snapshots[0]).toMatchObject({
+        account: output.account,
+        address: mlDsaSigner.address,
         status: 'connected',
-        wallet: {adapter: {name: other.name}},
+        wallet: {adapter: {name: wallet.name}},
       });
-      expect(owner.getSnapshot().account).toBe(account);
-      expect(disconnect).not.toHaveBeenCalled();
+      expect(storage.setItem).toHaveBeenCalledTimes(1);
+      expect(storage.removeItem).not.toHaveBeenCalled();
+      for (const call of calls) expect(call).not.toHaveBeenCalled();
     });
 
-    it('keeps the connection when the wallet refuses to connect', async () => {
-      const {other, owner, wallet} = await selected(await messageWallet());
-      owner.select(other.name);
-      await owner.connect();
-      const {account} = owner.getSnapshot();
-      owner.select(wallet.name);
-      const refusal = new Error('Connect declined');
-      vi.spyOn(
-        wallet.features['standard:connect']!,
-        'connect',
-      ).mockRejectedValueOnce(refusal);
-      await expect(
-        owner.getSnapshot().signIn!({
-          ...input,
-          useOffchainMessage: {messageVersion: 2},
-        }),
-      ).rejects.toMatchObject({cause: refusal, name: 'WalletSignInError'});
-      expect(owner.getSnapshot().account).toBe(account);
-      expect(owner.getSnapshot().status).toBe('connected');
-    });
-
-    it('keeps the account of the same wallet', async () => {
-      const context = await selected(await messageWallet('Ed25519'));
-      await context.owner.connect();
-      const {account} = context.owner.getSnapshot();
-      const disconnect = vi.spyOn(
-        context.wallet.features['standard:disconnect']!,
-        'disconnect',
-      );
-      await failSignIn(context, mlDsaSigner.address);
-      expect(context.owner.getSnapshot().account).toBe(account);
-      expect(context.owner.getSnapshot().status).toBe('connected');
-      expect(disconnect).not.toHaveBeenCalled();
-    });
+    it.each(['the wallet refuses', 'the output does not verify'])(
+      'changes nothing when %s',
+      async failure => {
+        const {before, calls, owner, signIn, snapshots, storage, wallet} =
+          await recorded();
+        const feature = wallet.features['solana:signIn']!;
+        if (failure === 'the wallet refuses') {
+          vi.spyOn(feature, 'signIn').mockRejectedValueOnce(
+            new Error('Sign-in declined'),
+          );
+        } else {
+          answer(feature, 'signIn', ([output]) => [
+            {...output, signature: flip(output.signature)},
+          ]);
+        }
+        await expect(signIn()).rejects.toBeInstanceOf(WalletSignInError);
+        expect(snapshots).toEqual([]);
+        expect(owner.getSnapshot()).toBe(before);
+        expect(storage.setItem).not.toHaveBeenCalled();
+        expect(storage.removeItem).not.toHaveBeenCalled();
+        for (const call of calls) expect(call).not.toHaveBeenCalled();
+      },
+    );
   });
 
   it('rejects as superseded when disconnected while the wallet signs', async () => {
@@ -621,6 +723,137 @@ describe('signIn() with solana:signIn 2.0.0', () => {
     expect(owner.getSnapshot().connected).toBe(false);
   });
 
+  it('rejects as superseded by a newer connect', async () => {
+    const wallet = await messageWallet();
+    const release = holdSignIn(wallet);
+    const {other, owner} = await selected(wallet);
+    const pending = owner.getSnapshot().signIn!({
+      ...input,
+      useOffchainMessage: {messageVersion: 2},
+    });
+    owner.select(other.name);
+    await owner.connect();
+    release();
+    await expect(pending).rejects.toMatchObject({name: 'AbortError'});
+    expect(owner.getSnapshot().wallet?.adapter.name).toBe(other.name);
+  });
+
+  it('rejects as superseded by a newer sign-in of a 1.x wallet', async () => {
+    const wallet = await messageWallet();
+    const release = holdSignIn(wallet);
+    const {wallet: older} = await createTestWallet({
+      features: [
+        'standard:connect',
+        'standard:disconnect',
+        'standard:events',
+        'solana:signIn',
+      ],
+      name: 'Older wallet',
+    });
+    const {owner} = await selected(wallet, {wallets: [wallet, older]});
+    owner.select(older.name);
+    await owner.connect();
+    owner.select(wallet.name);
+    const pending = owner.getSnapshot().signIn!({
+      ...input,
+      useOffchainMessage: {messageVersion: 2},
+    });
+    owner.select(older.name);
+    await owner.getSnapshot().signIn!(input);
+    release();
+    await expect(pending).rejects.toMatchObject({name: 'AbortError'});
+    expect(owner.getSnapshot().wallet?.adapter.name).toBe(older.name);
+  });
+
+  it('rejects as superseded when disconnected while the output is verified', async () => {
+    const {owner} = await selected(await messageWallet('Ed25519'));
+    const verify = crypto.subtle.verify.bind(crypto.subtle);
+    const during = vi
+      .spyOn(crypto.subtle, 'verify')
+      .mockImplementationOnce(async (...inputs) => {
+        await owner.disconnect();
+        return await verify(...inputs);
+      });
+    await expect(
+      owner.getSnapshot().signIn!({
+        ...input,
+        useOffchainMessage: {messageVersion: 2},
+      }),
+    ).rejects.toMatchObject({name: 'AbortError'});
+    expect(during).toHaveBeenCalled();
+    expect(owner.getSnapshot().connected).toBe(false);
+    during.mockRestore();
+  });
+
+  it('rejects as superseded when the controller is disposed while the wallet signs', async () => {
+    const storage = {
+      getItem: vi.fn(() => null),
+      removeItem: vi.fn(),
+      setItem: vi.fn(),
+    };
+    const wallet = await messageWallet();
+    const release = holdSignIn(wallet);
+    const {onError, owner} = await selected(wallet, {
+      autoConnect: false,
+      storage,
+    });
+    const pending = owner.getSnapshot().signIn!({
+      ...input,
+      useOffchainMessage: {messageVersion: 2},
+    });
+    owner.dispose();
+    release();
+    await expect(pending).rejects.toMatchObject({name: 'AbortError'});
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('checks the output against the input as it was passed', async () => {
+    const wallet = await messageWallet();
+    const request = {
+      ...input,
+      resources: [...input.resources],
+      useOffchainMessage: {messageVersion: 2 as const},
+    };
+    afterSigning(wallet.features['solana:signIn']!, 'signIn', () => {
+      request.nonce = 'changed99';
+      request.resources.push('https://other.example');
+    });
+    const {owner} = await selected(wallet);
+    await expect(owner.getSnapshot().signIn!(request)).resolves.toMatchObject({
+      signatureType: 'ml-dsa-44',
+    });
+  });
+
+  it('rejects a version 1 message when the typed signer does not match the account', async () => {
+    const wallet = await messageWallet('Ed25519');
+    hideTypedSigners(wallet);
+    const {owner} = await selected(wallet);
+    await expect(
+      owner.getSnapshot().signIn!({
+        ...input,
+        useOffchainMessage: {messageVersion: 1},
+      }),
+    ).rejects.toMatchObject({
+      message:
+        "The wallet's typed signer does not match the signed-in account.",
+      name: 'WalletSignInError',
+    });
+    expect(owner.getSnapshot().connected).toBe(false);
+  });
+
+  it('signs in with a wallet of a later 2.x version', async () => {
+    const wallet = await messageWallet();
+    Object.assign(wallet.features['solana:signIn']!, {version: '2.1.0'});
+    const {owner} = await selected(wallet);
+    await expect(
+      owner.getSnapshot().signIn!({
+        ...input,
+        useOffchainMessage: {messageVersion: 2},
+      }),
+    ).resolves.toMatchObject({signatureType: 'ml-dsa-44'});
+  });
+
   it('returns bytes that the wallet cannot change', async () => {
     const wallet = await messageWallet();
     let returned: any;
@@ -642,6 +875,53 @@ describe('signIn() with solana:signIn 2.0.0', () => {
   });
 });
 
+function signInWallet(version: string) {
+  const {wallet} = standardWallet();
+  const signIn = vi.fn(async () => []);
+  return {
+    signIn,
+    wallet: {
+      ...wallet,
+      features: {...wallet.features, 'solana:signIn': {signIn, version}},
+    },
+  };
+}
+
+it.each([
+  ['1.0.0', false],
+  ['1.1.0', false],
+  ['2.0.0', true],
+  ['2.1.0', true],
+])(
+  'reports whether solana:signIn %s signs in with a version 2 offchain message',
+  (version, supportsVersion2) => {
+    const owner = testController(signInWallet(version).wallet);
+    const supported = () =>
+      owner.getSnapshot().supportsSignInWithOffchainMessageVersion2;
+    expect(supported()).toBe(false);
+    owner.select('Lifecycle wallet');
+    expect(supported()).toBe(supportsVersion2);
+  },
+);
+
+it.each(['1.0.0', '1.1.0'])(
+  'rejects a version 2 sign-in before calling a wallet with solana:signIn %s',
+  async version => {
+    const {signIn, wallet} = signInWallet(version);
+    const owner = testController(wallet);
+    owner.select(wallet.name);
+    await expect(
+      owner.getSnapshot().signIn!({useOffchainMessage: {messageVersion: 2}}),
+    ).rejects.toMatchObject({
+      message:
+        'This wallet does not sign in with a version 2 offchain message.',
+      name: 'WalletSignInError',
+    });
+    expect(signIn).not.toHaveBeenCalled();
+    expect(wallet.features['standard:connect'].connect).not.toHaveBeenCalled();
+  },
+);
+
 it('types each result by the message version literal', () => {
   const signOffchainMessage = vi.fn() as unknown as NonNullable<
     WalletContextState['signOffchainMessage']
@@ -650,6 +930,7 @@ it('types each result by the message version literal', () => {
     WalletContextState['signIn']
   >;
   const options: SignOffchainMessageOptions = {version: 1};
+  const version2: SignOffchainMessageV2Options = {version: 2};
   const chosen = 2 as 1 | 2;
 
   expectTypeOf(
@@ -661,6 +942,12 @@ it('types each result by the message version literal', () => {
   expectTypeOf(
     signOffchainMessage('a', options),
   ).resolves.toEqualTypeOf<SignOffchainMessageOutput>();
+  expectTypeOf(
+    signOffchainMessage('a', {requiredSigners: []}),
+  ).resolves.toEqualTypeOf<SignOffchainMessageOutput>();
+  expectTypeOf(
+    signOffchainMessage('a', version2),
+  ).resolves.toEqualTypeOf<SignOffchainMessageV2Output>();
   // @ts-expect-error -- the version must be a literal, so the result type is known.
   void signOffchainMessage('a', {version: chosen});
 

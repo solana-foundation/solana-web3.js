@@ -19,6 +19,7 @@ import {
 } from '@solana/wallet-standard-util';
 
 import {
+  copyBytes,
   getOffchainMessageContent,
   verifyOffchainSignature,
 } from './offchain-message.js';
@@ -28,6 +29,9 @@ import type {SignInV2Input, SignInV2Output} from './types.js';
 /**
  * Verifies a Sign In With Solana output against the input that produced it, whether the wallet
  * signed the plain message text or wrapped it in a version 1 or 2 off-chain message.
+ *
+ * An input with `useOffchainMessage` is satisfied only by an off-chain message of the version it
+ * asks for. An input without it accepts the plain text or a version 1 message.
  *
  * The signed message must reproduce every field of the input, name the connected account, and
  * carry a valid signature from that account. When `input.address` is set, the wallet must have
@@ -41,10 +45,19 @@ export async function verifySignIn(
 ): Promise<boolean> {
   try {
     const {signatureType, signedMessageFormat} = output;
+    const offchain = signedMessageFormat?.kind === 'offchainMessage';
+    const version: number | undefined = offchain
+      ? signedMessageFormat.messageVersion
+      : undefined;
+    const requested = input.useOffchainMessage;
     if (
-      signedMessageFormat?.kind === 'offchainMessage' &&
-      signedMessageFormat.messageVersion === 2
+      requested === undefined
+        ? version === 2
+        : version === undefined || requested?.messageVersion !== version
     ) {
+      return false;
+    }
+    if (version === 2) {
       return await verifyVersion2SignIn(
         input,
         output as SignInV2Output,
@@ -53,13 +66,13 @@ export async function verifySignIn(
     }
     if (signatureType !== undefined && signatureType !== 'ed25519')
       return false;
-    if (signedMessageFormat?.kind !== 'offchainMessage') {
+    if (!offchain) {
       return verifyPlainSignIn(
         input as SolanaSignInInput,
         output as SolanaSignInOutput,
       );
     }
-    if (signedMessageFormat.messageVersion !== 1) return false;
+    if (version !== 1) return false;
     const address = output.account.address as Address;
     if (input.address && input.address !== address) return false;
     if (
@@ -102,11 +115,10 @@ async function verifyVersion2SignIn(
   output: SignInV2Output,
   typedSigner?: SolanaTypedSigner,
 ): Promise<boolean> {
-  const requested = input.useOffchainMessage;
-  if (requested && requested.messageVersion !== 2) return false;
   const {address, features, publicKey} = output.account;
   if (input.address && input.address !== address) return false;
-  const signed = Uint8Array.from(output.signedMessage);
+  const signed = copyBytes(output.signedMessage);
+  if (!signed) return false;
   const content = getOffchainMessageContent(signed, 2, address, [
     getAddressEncoder().encode(address as Address),
   ]);

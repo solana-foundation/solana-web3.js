@@ -74,6 +74,7 @@ function pendingSnapshot(
     status: 'pending',
     supportedTransactionVersions: null,
     supportsSignInWithOffchainMessage: false,
+    supportsSignInWithOffchainMessageVersion2: false,
     typedSigner: null,
     wallet: null,
     wallets: Object.freeze([]),

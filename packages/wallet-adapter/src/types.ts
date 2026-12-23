@@ -37,12 +37,18 @@ export type WalletTransaction =
   | VersionedTransaction
   | SerializableTransactionV2;
 
-export interface SignOffchainMessageOptions<TVersion extends 1 | 2 = 1> {
+export interface SignOffchainMessageOptions {
   /** Required signers, 32 bytes each, including the connected account's; defaults to the connected account's. They are public keys in a version 1 message and addresses in a version 2 message. */
   requiredSigners?: SolanaSignOffchainMessageInput['requiredSigners'];
   /** Offchain message version; defaults to `1`. An ML-DSA-44 account signs only version `2`. */
-  version?: TVersion;
+  version?: 1;
 }
+
+/** Options for signing a version 2 offchain message. */
+export type SignOffchainMessageV2Options = Omit<
+  SignOffchainMessageOptions,
+  'version'
+> & {version: 2};
 
 /** Output of signing an offchain message: the full signed bytes and the signature over them. */
 export type SignOffchainMessageOutput = Omit<
@@ -125,7 +131,7 @@ export interface WalletOperations {
   signOffchainMessage?: {
     (
       message: string,
-      options: SignOffchainMessageOptions<2> & {version: 2},
+      options: SignOffchainMessageV2Options,
     ): Promise<SignOffchainMessageV2Output>;
     (
       message: string,
@@ -151,6 +157,8 @@ export interface WalletContextState extends WalletOperations {
   readonly typedSigner: SolanaTypedSigner | null;
   readonly supportedTransactionVersions: SupportedTransactionVersions | null;
   readonly supportsSignInWithOffchainMessage: boolean;
+  /** Whether the selected wallet signs in over a version 2 offchain message, which an ML-DSA-44 account requires. */
+  readonly supportsSignInWithOffchainMessageVersion2: boolean;
   readonly connected: boolean;
   readonly connecting: boolean;
   readonly disconnecting: boolean;
