@@ -1187,9 +1187,23 @@ export type SimulateTransactionConfig<
   minContextSlot?: number | bigint;
   /** Optional parameter used to include inner instructions in the simulation */
   innerInstructions?: boolean;
+  /**
+   * Optional parameter used to set the inner instruction encoding; `'json'` returns compiled
+   * instructions on Agave 4.5+ and parsed instructions on older nodes. Has no effect unless
+   * `innerInstructions` is `true`.
+   * @remarks The result is typed to include compiled instructions only when this field has the
+   * literal type `'json'`. A config typed `SimulateTransactionConfig`, or an encoding typed
+   * `'json' | 'jsonParsed'`, produces a result typed as parsed.
+   */
+  innerInstructionsEncoding?: 'json' | 'jsonParsed';
 };
 
-export type SimulatedTransactionResponse<TAccountData = string[]> = {
+export type SimulatedTransactionResponse<
+  TAccountData = string[],
+  TInnerInstructions extends
+    | ParsedInnerInstruction[]
+    | CompiledInnerInstruction[] = ParsedInnerInstruction[],
+> = {
   err: TransactionError | null;
   logs: Array<string> | null;
   accounts?: (SimulatedTransactionAccountInfo<TAccountData> | null)[] | null;
@@ -1203,7 +1217,7 @@ export type SimulatedTransactionResponse<TAccountData = string[]> = {
   replacementBlockhash?: BlockhashWithExpiryBlockHeight;
   unitsConsumed?: bigint;
   returnData?: TransactionReturnData | null;
-  innerInstructions?: ParsedInnerInstruction[] | null;
+  innerInstructions?: TInnerInstructions | null;
 };
 
 export type ParsedInnerInstruction = {
@@ -6429,6 +6443,41 @@ export class Connection
   }
 
   /**
+   * Simulate a transaction with `innerInstructionsEncoding: 'json'`, returning compiled inner
+   * instructions on Agave 4.5+ and parsed inner instructions on older nodes
+   */
+  simulateTransaction(
+    transaction: VersionedTransaction,
+    config: SimulateTransactionConfig & {innerInstructionsEncoding: 'json'},
+  ): Promise<
+    RpcResponseAndContext<
+      SimulatedTransactionResponse<
+        string[],
+        ParsedInnerInstruction[] | CompiledInnerInstruction[]
+      >
+    >
+  >;
+
+  /**
+   * Simulate a transaction with `innerInstructionsEncoding: 'json'` and an account encoding that
+   * is `jsonParsed` or not known statically, returning compiled inner instructions on Agave 4.5+
+   * and parsed inner instructions on older nodes
+   */
+  simulateTransaction(
+    transaction: VersionedTransaction,
+    config: SimulateTransactionConfig<SimulateTransactionAccountsEncoding> & {
+      innerInstructionsEncoding: 'json';
+    },
+  ): Promise<
+    RpcResponseAndContext<
+      SimulatedTransactionResponse<
+        string[] | ParsedAccountData,
+        ParsedInnerInstruction[] | CompiledInnerInstruction[]
+      >
+    >
+  >;
+
+  /**
    * Simulate a transaction, returning `jsonParsed` account data where the RPC has a parser for
    * the account and an encoded data tuple otherwise
    */
@@ -6487,7 +6536,10 @@ export class Connection
     includeAccounts?: boolean | Array<PublicKey>,
   ): Promise<
     RpcResponseAndContext<
-      SimulatedTransactionResponse<string[] | ParsedAccountData>
+      SimulatedTransactionResponse<
+        string[] | ParsedAccountData,
+        ParsedInnerInstruction[] | CompiledInnerInstruction[]
+      >
     >
   > {
     let encodedTransaction: string;
@@ -6613,6 +6665,9 @@ export class Connection
       ...(config.commitment != null ? {commitment: config.commitment} : null),
       ...(config.innerInstructions !== undefined
         ? {innerInstructions: config.innerInstructions}
+        : null),
+      ...(config.innerInstructionsEncoding !== undefined
+        ? {innerInstructionsEncoding: config.innerInstructionsEncoding}
         : null),
       ...(minContextSlot != null ? {minContextSlot} : null),
     };
