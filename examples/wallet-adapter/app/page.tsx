@@ -14,7 +14,9 @@ import {SendLegacyTransaction} from '../components/SendLegacyTransaction';
 import {SendTransaction} from '../components/SendTransaction';
 import {SendV0Transaction} from '../components/SendV0Transaction';
 import {SendV1Transaction} from '../components/SendV1Transaction';
+import {SendV2Transaction} from '../components/SendV2Transaction';
 import {Settings} from '../components/Settings';
+import {SignatureScheme} from '../components/SignatureScheme';
 import {SignIn} from '../components/SignIn';
 import {SignMessage} from '../components/SignMessage';
 import {SignOffchainMessage} from '../components/SignOffchainMessage';
@@ -67,6 +69,12 @@ export default function Page() {
                 <WalletMultiButton />
               </td>
             </tr>
+            <tr>
+              <th scope="row">Signature Scheme</th>
+              <td>
+                <SignatureScheme />
+              </td>
+            </tr>
           </tbody>
         </table>
       </section>
@@ -88,6 +96,7 @@ export default function Page() {
           <SendLegacyTransaction />
           <SendV0Transaction />
           <SendV1Transaction />
+          <SendV2Transaction />
         </div>
       </section>
     </main>

@@ -1,5 +1,6 @@
 'use client';
 
+import {SolanaTypedSigner} from '@solana/wallet-adapter';
 import {
   SignAndSendAllTransactions,
   SolanaSignAndSendTransaction,
@@ -29,6 +30,7 @@ const COLUMNS: readonly {
   },
   {label: 'v0', supported: wallet => supportsTransactionVersion(wallet, 0)},
   {label: 'v1', supported: wallet => supportsTransactionVersion(wallet, 1)},
+  {label: 'v2', supported: wallet => supportsTransactionVersion(wallet, 2)},
   {
     label: 'Sign Tx',
     supported: wallet => hasFeature(wallet, SolanaSignTransaction),
@@ -51,6 +53,10 @@ const COLUMNS: readonly {
   },
   {label: 'SIWS', supported: wallet => hasFeature(wallet, SolanaSignIn)},
   {label: 'SIWS Offchain', supported: supportsSignInWithOffchainMessage},
+  {
+    label: 'Typed Signer',
+    supported: wallet => hasFeature(wallet, SolanaTypedSigner),
+  },
 ];
 
 function Support({supported}: {supported: boolean}) {
@@ -129,6 +135,10 @@ export default function WalletFeaturesPage() {
         <li>
           <strong>SIWS</strong> Sign In With Solana (<code>solana:signIn</code>
           ); <strong>SIWS Offchain</strong> requires feature version 1.1.0
+        </li>
+        <li>
+          <strong>Typed Signer</strong> accounts described by signature scheme (
+          <code>solana:typedSigner</code>)
         </li>
       </ul>
     </main>

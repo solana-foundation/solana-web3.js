@@ -4,7 +4,6 @@ import type {
   SolanaSignAndSendTransactionFeature,
   SolanaSignInFeature,
   SolanaSignTransactionFeature,
-  SolanaTransactionVersion,
 } from '@solana/wallet-standard-features';
 import {
   SolanaSignAndSendTransaction,
@@ -14,6 +13,8 @@ import {
 import {getWallets} from '@wallet-standard/app';
 import type {Wallet} from '@wallet-standard/base';
 import {useSyncExternalStore} from 'react';
+
+import type {TransactionVersion} from './transactionVersion';
 
 const wallets = getWallets();
 
@@ -48,13 +49,17 @@ type TransactionFeatures = Partial<
 
 export function supportsTransactionVersion(
   wallet: Wallet,
-  version: SolanaTransactionVersion,
+  version: TransactionVersion,
 ): boolean {
   const features = wallet.features as TransactionFeatures;
   return [
     features[SolanaSignAndSendTransaction],
     features[SolanaSignTransaction],
-  ].some(feature => feature?.supportedTransactionVersions.includes(version));
+  ].some(feature =>
+    feature?.supportedTransactionVersions.some(
+      supported => supported === version,
+    ),
+  );
 }
 
 export function supportsSignInWithOffchainMessage(wallet: Wallet): boolean {

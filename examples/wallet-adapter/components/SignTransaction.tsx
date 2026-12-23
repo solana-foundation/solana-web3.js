@@ -7,17 +7,25 @@ import {Transaction} from '@solana/web3.js';
 import {ActionButton} from './ActionButton';
 import {useNotify} from './Notifications';
 import {selfTransferInstruction} from './selfTransfer';
+import {supportsTransactionVersion} from './transactionVersion';
 
 export function SignTransaction() {
   const {connection} = useConnection();
-  const {publicKey, signTransaction} = useWallet();
+  const {publicKey, signTransaction, supportedTransactionVersions} =
+    useWallet();
   const notify = useNotify();
+  const supported = supportsTransactionVersion(
+    supportedTransactionVersions,
+    'legacy',
+  );
 
   const onClick = async () => {
     try {
       if (!publicKey) throw new Error('Wallet not connected!');
       if (!signTransaction)
         throw new Error('Wallet does not support transaction signing!');
+      if (!supported)
+        throw new Error("Wallet doesn't support legacy transactions!");
 
       const {blockhash} = await connection.getLatestBlockhash();
       const transaction = await signTransaction(
@@ -43,7 +51,7 @@ export function SignTransaction() {
     <ActionButton
       onClick={onClick}
       disabled={!publicKey}
-      unsupported={!!publicKey && !signTransaction}
+      unsupported={!!publicKey && !(signTransaction && supported)}
     >
       Sign Transaction
     </ActionButton>

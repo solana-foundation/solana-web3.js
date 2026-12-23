@@ -184,6 +184,7 @@ describe('example page on a live surfnet', () => {
       /Sign In \(Offchain\) \(not supported\)/,
       /Send V0 Transaction \(not supported\)/,
       /Send V1 Transaction \(not supported\)/,
+      /Send V2 Transaction \(not supported\)/,
     ]) {
       expect(button(name).disabled).toBe(true);
     }
@@ -202,8 +203,8 @@ describe('example page on a live surfnet', () => {
   it('lists installed wallets and their advertised features', async () => {
     render(<WalletFeaturesPage />);
 
-    expect(featureRow('Full wallet')).toBe('✓✓✓✓✓✗✓✓✓✓');
-    expect(featureRow('Legacy-only wallet')).toBe('✓✗✗✓✗✗✗✗✗✗');
+    expect(featureRow('Full wallet')).toBe('✓✓✓✗✓✓✗✓✓✓✓✗');
+    expect(featureRow('Legacy-only wallet')).toBe('✓✗✗✗✓✗✗✗✗✗✗✗');
 
     const {wallet} = await createTestWallet({
       features: ['standard:connect', 'solana:signMessage'],
@@ -215,7 +216,7 @@ describe('example page on a live surfnet', () => {
       unregister = getWallets().register(wallet);
     });
     await screen.findByRole('row', {name: /^Late wallet/});
-    expect(featureRow('Late wallet')).toBe('✗✗✗✗✗✗✓✗✗✗');
+    expect(featureRow('Late wallet')).toBe('✗✗✗✗✗✗✗✓✗✗✗✗');
 
     act(() => unregister());
     expect(screen.queryByRole('row', {name: /^Late wallet/})).toBeNull();
