@@ -17,6 +17,7 @@ import {
   type GetInflationRewardApi,
   type GetProgramAccountsDatasizeFilter,
   type GetProgramAccountsMemcmpFilter,
+  type GetSignatureStatusesApi,
   type GetTransactionsForAddressApi,
   type Signature,
   type Slot,
@@ -149,11 +150,9 @@ export type TypedTransactionsForAddressRequestConfig = Omit<
     transactionDetails?: 'full' | 'signatures';
   }>;
 
-export type TypedSignatureStatusesRequestConfig = Readonly<{
-  commitment?: Commitment;
-  minContextSlot?: Slot;
-  searchTransactionHistory?: boolean;
-}>;
+export type TypedSignatureStatusesRequestConfig = NonNullable<
+  Parameters<GetSignatureStatusesApi['getSignatureStatuses']>[1]
+>;
 
 export type TypedEncodedTransactionConfig = TypedTransactionConfig &
   Readonly<{

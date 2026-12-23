@@ -230,7 +230,7 @@ type RawSimulatedTransactionResponse = Readonly<{
 
 type RawBlockReward = Readonly<{
   commission?: number | null;
-  commissionBps?: number | bigint | null;
+  commissionBps?: number | null;
   lamports: number | bigint;
   postBalance: number | bigint | null;
   pubkey: string;
@@ -529,10 +529,7 @@ function mapRpcCompiledInnerInstructions(
 function mapBlockRewards(rewards: readonly RawBlockReward[] | undefined) {
   return rewards?.map(reward => ({
     commission: reward.commission,
-    commissionBps:
-      reward.commissionBps == null
-        ? reward.commissionBps
-        : Number(reward.commissionBps),
+    commissionBps: reward.commissionBps,
     lamports: coerceNumericToBigInt(reward.lamports, 'lamports'),
     postBalance:
       reward.postBalance == null
@@ -775,16 +772,6 @@ function mapLoadedAddresses(loadedAddresses: {
   };
 }
 
-function hasCostUnits(value: object): value is {
-  costUnits: number | bigint;
-} {
-  return (
-    'costUnits' in value &&
-    (typeof (value as {costUnits?: unknown}).costUnits === 'number' ||
-      typeof (value as {costUnits?: unknown}).costUnits === 'bigint')
-  );
-}
-
 function hasLoadedAddresses(value: object): value is {
   loadedAddresses?: {
     readonly: readonly Address[];
@@ -884,21 +871,14 @@ export function mapTypedFullBlockMeta(
     return null;
   }
 
-  const mappedMeta = hasCostUnits(meta)
-    ? {
-        ...meta,
-        costUnits: coerceNumericToBigInt(meta.costUnits, 'costUnits'),
-      }
-    : meta;
-
-  if (hasLoadedAddresses(mappedMeta) && mappedMeta.loadedAddresses != null) {
+  if (hasLoadedAddresses(meta) && meta.loadedAddresses != null) {
     return {
-      ...mappedMeta,
-      loadedAddresses: mapLoadedAddresses(mappedMeta.loadedAddresses),
+      ...meta,
+      loadedAddresses: mapLoadedAddresses(meta.loadedAddresses),
     };
   }
 
-  return mappedMeta;
+  return meta;
 }
 
 export function mapTypedParsedBlockMeta(
@@ -908,15 +888,8 @@ export function mapTypedParsedBlockMeta(
     return null;
   }
 
-  const mappedMeta = hasCostUnits(meta)
-    ? {
-        ...meta,
-        costUnits: coerceNumericToBigInt(meta.costUnits, 'costUnits'),
-      }
-    : meta;
-
-  if (hasLoadedAddresses(mappedMeta)) {
-    const {innerInstructions, loadedAddresses, ...rest} = mappedMeta;
+  if (hasLoadedAddresses(meta)) {
+    const {innerInstructions, loadedAddresses, ...rest} = meta;
 
     return {
       ...rest,
@@ -933,7 +906,7 @@ export function mapTypedParsedBlockMeta(
     };
   }
 
-  const {innerInstructions, ...rest} = mappedMeta;
+  const {innerInstructions, ...rest} = meta;
 
   return {
     ...rest,
@@ -949,24 +922,13 @@ export function mapTypedAccountsModeBlockTransactions(
   transactions: readonly TypedAccountsModeBlockTransaction[],
 ): VersionedAccountsModeBlockResponse['transactions'] {
   return transactions.map(transactionResponse => {
-    const meta =
-      transactionResponse.meta != null && hasCostUnits(transactionResponse.meta)
-        ? {
-            ...transactionResponse.meta,
-            costUnits: coerceNumericToBigInt(
-              transactionResponse.meta.costUnits,
-              'costUnits',
-            ),
-          }
-        : transactionResponse.meta;
-
     return {
       ...('version' in transactionResponse
         ? {
             version: normalizeTransactionVersion(transactionResponse.version),
           }
         : null),
-      meta,
+      meta: transactionResponse.meta,
       transaction: {
         ...transactionResponse.transaction,
         accountKeys: transactionResponse.transaction.accountKeys.map(
@@ -1111,9 +1073,7 @@ function mapTransactionMetaCompat(
             meta.rewards == null ? meta.rewards : mapBlockRewards(meta.rewards),
         }
       : null),
-    ...(hasCostUnits(meta)
-      ? {costUnits: coerceNumericToBigInt(meta.costUnits, 'costUnits')}
-      : null),
+    ...(meta.costUnits != null ? {costUnits: meta.costUnits} : null),
     ...(meta.loadedAccountsDataSize != null
       ? {loadedAccountsDataSize: meta.loadedAccountsDataSize}
       : null),
@@ -1170,9 +1130,7 @@ function mapParsedTransactionMetaCompat(
             meta.rewards == null ? meta.rewards : mapBlockRewards(meta.rewards),
         }
       : null),
-    ...(hasCostUnits(meta)
-      ? {costUnits: coerceNumericToBigInt(meta.costUnits, 'costUnits')}
-      : null),
+    ...(meta.costUnits != null ? {costUnits: meta.costUnits} : null),
     ...(meta.loadedAccountsDataSize != null
       ? {loadedAccountsDataSize: meta.loadedAccountsDataSize}
       : null),
