@@ -153,16 +153,25 @@ describe('typed signer accounts', () => {
     ['has another address', () => ({address: BLOCKHASH})],
     ['has another public key', () => ({publicKey: new Uint8Array(1312)})],
     ['has the Ed25519 scheme', () => ({signatureScheme: 'ed25519'})],
+    ['has an unknown scheme', () => ({signatureScheme: 'other'})],
+    [
+      'has an address that is not a Solana address',
+      () => ({}),
+      {address: 'bad address'},
+    ],
+    ['has a 32-byte key', () => ({}), {publicKey: new Uint8Array(32)}],
     [
       'throws',
       () => {
         throw new Error('Wallet failure');
       },
     ],
-  ] as [string, () => object | undefined][])(
+  ] as [string, () => object | undefined, object?][])(
     'never connects an ML-DSA-44 account whose description %s',
-    async (_, answer) => {
-      const {owner, wallet} = await v2Wallet();
+    async (_, answer, signerFields) => {
+      const {owner, wallet} = await v2Wallet({
+        signers: [{...mlDsaSigner, ...signerFields}],
+      });
       describeAs(wallet, answer);
       await expect(owner.connect()).rejects.toMatchObject({
         name: 'WalletNotConnectedError',
@@ -173,9 +182,13 @@ describe('typed signer accounts', () => {
 
   it.each([
     ['ML-DSA-44', 'an invalid bump', {bump: 256}],
-    ['ML-DSA-44', 'an unknown scheme', {signatureScheme: 'other'}],
     ['Ed25519', 'another address', {address: BLOCKHASH}],
     ['Ed25519', 'another public key', {publicKey: new Uint8Array(32)}],
+    [
+      'Ed25519',
+      'the ML-DSA-44 scheme',
+      {bump: 255, signatureScheme: 'ml-dsa-44'},
+    ],
   ])(
     'refuses to use an %s account described with %s',
     async (scheme, _, description) => {
@@ -349,7 +362,8 @@ describe('v2 transactions', () => {
     await expect(
       owner.sendTransaction(transaction, connection),
     ).rejects.toMatchObject({
-      message: 'The wallet returned an invalid v2 transaction ID.',
+      message:
+        'The wallet returned an invalid v2 transaction ID. It may already have submitted the transaction.',
       name: 'WalletSendTransactionError',
     });
   });
@@ -397,6 +411,31 @@ describe('v2 transactions', () => {
       expect(sendRawTransaction).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('are checked against the co-signatures they had when the wallet was asked to sign', async () => {
+    const {owner, payer, wallet} = await connectedWallet();
+    const cosigner = await Keypair.generate();
+    const transaction = v2Transfer(payer, cosigner.publicKey);
+    await transaction.partialSign(cosigner);
+    const feature = wallet.features['solana:signTransaction']!;
+    const {signTransaction} = feature;
+    vi.spyOn(feature, 'signTransaction').mockImplementationOnce(({account}) => {
+      transaction.recentBlockhash =
+        'SysvarC1ock11111111111111111111111111111111' as Blockhash;
+      return signTransaction({
+        account,
+        transaction: v2Transfer(payer).serialize({
+          requireAllSignatures: false,
+        }),
+      });
+    });
+    const {connection, sendRawTransaction} = v2Connection();
+    await expect(
+      owner.sendTransaction(transaction, connection),
+    ).rejects.toThrow('modified a transaction');
+    expect(signaturesOf(transaction)).toEqual([null, null]);
+    expect(sendRawTransaction).not.toHaveBeenCalled();
+  });
 
   it('refuse the signers option', async () => {
     const {owner, payer, wallet} = await connectedWallet();

@@ -165,6 +165,21 @@ function presentSignatures(
 }
 
 /**
+ * What the caller authorized by handing a transaction to the wallet: its message, and the
+ * signatures it carries besides the wallet's own.
+ */
+export function callerAuthorization(
+  transaction: WalletTransaction,
+  walletAddress: string,
+) {
+  // Serializing the message of a legacy transaction drops its signatures if its signers have changed.
+  const message = messageBytes(transaction);
+  const signatures = presentSignatures(transaction);
+  signatures.delete(walletAddress);
+  return {message, signatures};
+}
+
+/**
  * Assert that every signature the caller applied before handing a transaction to the wallet
  * survived the wallet's signing pass.
  *
@@ -172,24 +187,22 @@ function presentSignatures(
  * signatures the caller already applied, whether they came from the `signers` option or from a
  * transaction that arrived pre-signed, and a wallet could otherwise return an output that no longer
  * requires them at all. The submission path therefore refuses outputs that do not carry the exact
- * message and signatures the caller authorized. The wallet's own signature is exempt because the
- * wallet is expected to produce or replace it.
+ * message and signatures the caller authorized. Capture that authorization before the wallet is
+ * asked to sign, because the caller can change the transaction while the request is pending. The
+ * wallet's own signature is exempt because the wallet is expected to produce or replace it.
  */
 export function assertCallerSignaturesPreserved(
-  original: WalletTransaction,
+  {message, signatures}: ReturnType<typeof callerAuthorization>,
   signed: WalletTransaction,
-  walletAddress: string,
 ): void {
-  const before = presentSignatures(original);
-  before.delete(walletAddress);
-  if (!before.size) return;
-  if (!bytesEqual(messageBytes(original), messageBytes(signed))) {
+  if (!signatures.size) return;
+  if (!bytesEqual(message, messageBytes(signed))) {
     throw new Error(
       'The wallet modified a transaction that carries additional signatures.',
     );
   }
   const after = presentSignatures(signed);
-  for (const [address, signature] of before) {
+  for (const [address, signature] of signatures) {
     const preserved = after.get(address);
     if (!preserved || !bytesEqual(signature, preserved)) {
       throw new Error(`The wallet dropped the signature of ${address}.`);
@@ -204,6 +217,8 @@ export function assertCallerSignaturesPreserved(
 export function transactionIdFromOutput(output: Uint8Array): TransactionId {
   const bytes = signatureBytes(output);
   if (bytes.subarray(32).some(byte => byte !== 0xff))
-    throw new Error('The wallet returned an invalid v2 transaction ID.');
+    throw new Error(
+      'The wallet returned an invalid v2 transaction ID. It may already have submitted the transaction.',
+    );
   return getBase16Decoder().decode(bytes.subarray(0, 32));
 }

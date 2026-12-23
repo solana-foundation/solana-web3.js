@@ -41,6 +41,7 @@ import {
 } from './errors.js';
 import {
   assertCallerSignaturesPreserved,
+  callerAuthorization,
   isTransactionV2,
   isVersionedTransaction,
   serializeTransaction,
@@ -200,6 +201,7 @@ function readTypedSigner(account: UiWalletAccount): SolanaTypedSigner | null {
     }
     const {bump} = described;
     return signatureScheme === 'ml-dsa-44' &&
+      publicKey.length === 1312 &&
       Number.isInteger(bump) &&
       bump >= 0 &&
       bump <= 255
@@ -538,15 +540,15 @@ export function createWalletController({
           'The connected wallet cannot return signed transactions.',
         );
       }
+      const authorization = callerAuthorization(
+        transaction,
+        connected.account.address,
+      );
       const [signed] = await signTransactionsWithKit(
         batch => signer.modifyAndSignTransactions(batch),
         [transaction],
       );
-      assertCallerSignaturesPreserved(
-        transaction,
-        signed!,
-        connected.account.address,
-      );
+      assertCallerSignaturesPreserved(authorization, signed!);
       // The RPC verifies signatures; only their presence is checked here.
       const bytes =
         'version' in signed!
