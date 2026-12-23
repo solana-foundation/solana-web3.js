@@ -1,3 +1,5 @@
+import {runInNewContext} from 'node:vm';
+
 import {ml_dsa44} from '@noble/post-quantum/ml-dsa.js';
 import {
   createKeyPairSignerFromPrivateKeyBytes,
@@ -251,13 +253,27 @@ describe('verifySignOffchainMessage()', () => {
     },
   );
 
-  it.each(['', '\ud800', 'a\udfff'])(
-    'rejects the version 2 text %j even with a valid signature',
-    async message => {
+  it('rejects empty version 2 text even with a valid signature', async () => {
+    await expect(
+      verifySignOffchainMessage(
+        {...edInput, message: ''},
+        await edSign(offchainMessage(2, [edKey], '')),
+      ),
+    ).resolves.toBe(false);
+  });
+
+  // The signed bytes hold U+FFFD in place of the unpaired surrogate.
+  it.each([
+    [1, 'pay \ud800'],
+    [2, 'pay \ud800'],
+    [2, 'a\udfff'],
+  ] as const)(
+    'rejects an unpaired surrogate in the version %i text %j',
+    async (messageVersion, message) => {
       await expect(
         verifySignOffchainMessage(
-          {...edInput, message},
-          await edSign(offchainMessage(2, [edKey], message)),
+          {...edInput, message, messageVersion},
+          await edSign(offchainMessage(messageVersion, [edKey], message)),
         ),
       ).resolves.toBe(false);
     },
@@ -330,6 +346,16 @@ describe('verifySignOffchainMessage()', () => {
     await expect(
       verifySignOffchainMessage(
         {...edInput, account: {...edAccount, publicKey: mlContext}},
+        edOutput,
+      ),
+    ).resolves.toBe(false);
+  });
+
+  it('rejects an Ed25519 public key longer than 32 bytes', async () => {
+    const publicKey = new Uint8Array([...edKey, 0]);
+    await expect(
+      verifySignOffchainMessage(
+        {...edInput, account: {...edAccount, publicKey}},
         edOutput,
       ),
     ).resolves.toBe(false);
@@ -495,6 +521,93 @@ describe('verifySignOffchainMessage()', () => {
     await expect(Promise.all(results)).resolves.toEqual(
       results.map(() => false),
     );
+  });
+
+  it.each(['signature', 'signedOffchainMessage'] as const)(
+    'verifies the %s as it was when called',
+    async field => {
+      const output = {...edOutput, [field]: edOutput[field].slice()};
+      const result = verifySignOffchainMessage(edInput, output);
+      output[field].fill(0);
+      await expect(result).resolves.toBe(true);
+    },
+  );
+
+  it('does not verify a signature that is written after the call', async () => {
+    const signature = new Uint8Array(64);
+    const result = verifySignOffchainMessage(edInput, {
+      ...edOutput,
+      signature,
+    });
+    signature.set(edOutput.signature);
+    await expect(result).resolves.toBe(false);
+  });
+
+  it('does not verify signed bytes that are written after the call', async () => {
+    const other = offchainMessage(2, [edKey], 'Yo');
+    const {signature} = await edSign(other);
+    const signedOffchainMessage = edMessage.slice();
+    const result = verifySignOffchainMessage(edInput, {
+      ...edOutput,
+      signature,
+      signedOffchainMessage,
+    });
+    signedOffchainMessage.set(other);
+    await expect(result).resolves.toBe(false);
+  });
+
+  it('copies bytes without running their iterator', async () => {
+    const signature = edOutput.signature.slice();
+    // A wallet can supply an endless iterator. This empty one shows whether it runs, without a hang.
+    signature[Symbol.iterator] = () => new Uint8Array().values();
+    await expect(
+      verifySignOffchainMessage(edInput, {...edOutput, signature}),
+    ).resolves.toBe(true);
+  });
+
+  it.each([
+    ['an object with the prototype of one', () => ({})],
+    [
+      'a DataView with the prototype of one',
+      () => new DataView(edMessage.buffer),
+    ],
+  ])('rejects %s in place of a Uint8Array', async (_, create) => {
+    // Its iterator yields the valid signature, so only its type can reject it.
+    const signature = Object.defineProperty(
+      Object.setPrototypeOf(create(), Uint8Array.prototype) as Uint8Array,
+      Symbol.iterator,
+      {value: () => edOutput.signature.values()},
+    );
+    await expect(
+      verifySignOffchainMessage(edInput, {...edOutput, signature}),
+    ).resolves.toBe(false);
+  });
+
+  it('verifies typed arrays of another realm', async () => {
+    const foreign = (bytes: Uint8Array) => {
+      const copy = runInNewContext('new Uint8Array(length)', {
+        length: bytes.length,
+      }) as Uint8Array;
+      copy.set(bytes);
+      return copy;
+    };
+    const signature = foreign(edOutput.signature);
+    expect(signature).not.toBeInstanceOf(Uint8Array);
+    await expect(
+      verifySignOffchainMessage(
+        {
+          ...edInput,
+          account: {...edTypedAccount, publicKey: foreign(edKey)},
+          requiredSigners: [foreign(edKey)],
+        },
+        {
+          ...edOutput,
+          signature,
+          signedOffchainMessage: foreign(edMessage),
+        },
+        {...edTypedSigner, publicKey: foreign(edKey)},
+      ),
+    ).resolves.toBe(true);
   });
 
   it('returns false instead of throwing for malformed input', async () => {
