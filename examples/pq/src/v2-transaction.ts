@@ -7,7 +7,6 @@ import {
   LAMPORTS_PER_SOL,
   MlDsa44Keypair,
   type PublicKey,
-  sendAndConfirmRawTransaction,
   SystemProgram,
   TransactionV2,
 } from '@solana/web3.js';
@@ -95,12 +94,15 @@ console.log(
 // A v2 transaction is identified by a hash of its message rather than by its
 // fee payer's signature. The RPC returns that ID when the transaction is sent
 // and accepts it wherever it accepts a signature.
-const transactionId = await sendAndConfirmRawTransaction(
-  connection,
-  wireTransaction,
-  {blockhash, lastValidBlockHeight, signature: transaction.id},
-);
+const transactionId = await connection.sendTransaction(transaction);
 assert.equal(transactionId, transaction.id);
+
+const {value: confirmation} = await connection.confirmTransaction({
+  blockhash,
+  lastValidBlockHeight,
+  signature: transactionId,
+});
+assert.equal(confirmation.err, null);
 
 const {value: status} = await connection.getSignatureStatus(transactionId);
 assert.equal(status?.err, null);

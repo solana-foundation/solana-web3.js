@@ -47,9 +47,7 @@ const transaction = new TransactionV2({
 await transaction.estimateAndSetResourceLimits(connection);
 transaction.setPriorityFeeLamports(5_000n);
 await transaction.sign(payer);
-const transactionId = await connection.sendRawTransaction(
-  transaction.serialize(),
-);
+const transactionId = await connection.sendTransaction(transaction);
 ```
 
 `MlDsa44Keypair.generate()` creates a keypair from a random seed, which `keypair.seed` returns for `MlDsa44Keypair.fromSeed` to restore. The message config holds four values, each set by its own method that changes only that value and unsets it when given `undefined`: `setComputeUnitLimit`, `setLoadedAccountsDataSizeLimit`, `setPriorityFeeLamports` and `setHeapSize`. They follow v1 rules: leaving the compute unit limit or the loaded accounts data size limit unset budgets zero compute units or zero bytes of loaded account data. Each throws, leaving the transaction unchanged, for a value the message cannot carry as written: Kit's rules for `setComputeUnitLimit` (an integer up to 1,400,000) and `setHeapSize` (a multiple of 1,024 from 32 KiB to 256 KiB), a `setLoadedAccountsDataSizeLimit` value that is not a u32 integer, or a `setPriorityFeeLamports` value that is not a u64 bigint. The reference validator charges 5,000 lamports per signature, whatever its scheme.
@@ -59,6 +57,8 @@ const transactionId = await connection.sendRawTransaction(
 Compute Budget program instructions do nothing in a v1 or v2 transaction. Agave derives the compute budget and priority fee only from the message config (`VersionedTransactionConfiguration::V1` in `runtime-transaction/src/transaction_meta.rs`), so `ComputeBudgetProgram.setComputeUnitLimit` and `setComputeUnitPrice` instructions are ignored, cost bytes and compute, and pay no priority fee. Use `TransactionV2`'s `setComputeUnitLimit` and `setPriorityFeeLamports` instead. `setPriorityFeeLamports` takes a total fee in lamports, unlike `ComputeBudgetProgram.setComputeUnitPrice`, which is a price in micro-lamports per compute unit.
 
 `serialize()` requires a signature from every required signer unless given `{requireAllSignatures: false}` (see [Reading and co-signing](#reading-and-co-signing)), and does not verify them; call `verifySignatures()` first to check every signature against the message.
+
+`connection.sendTransaction(transaction)` takes no signers and sends what `serialize()` returns, so sign the transaction first. `connection.simulateTransaction(transaction)` simulates an unsigned or partially signed transaction, and requires every signature only with `{sigVerify: true}`. `connection.getFeeForMessage(transaction)` returns the fee for the message that `serializeMessage()` returns; pass the transaction, not `transaction.message`, which serializes as a v1 message.
 
 ### Mixed signers
 
@@ -177,7 +177,7 @@ An ML-DSA-44 signature is 2,420 bytes and randomized, so the first signature no 
 
 For a v2 transaction, the reference RPC's `sendTransaction` returns this hex ID, and its `getSignatureStatuses`, `getTransaction`, `getSignaturesForAddress` (`before` and `until`) and `signatureSubscribe` accept it in place of a signature; `getTransaction` also needs `maxSupportedTransactionVersion`, such as 255. Its `getSignaturesForAddress` results and `logsSubscribe` notifications carry the ID in their `signature` field, which `connection.getSignaturesForAddress` and `connection.onLogs` return unchanged.
 
-`Connection` accepts the ID wherever it accepts a transaction signature for those methods, typed as `TransactionId`. `connection.sendRawTransaction` returns it unchanged; `connection.confirmTransaction`, with a signature string or any confirmation strategy, `connection.getSignatureStatus`, `connection.getSignatureStatuses`, `connection.getSignaturesForAddress`, `connection.onSignature` and `sendAndConfirmRawTransaction` pass it to the RPC:
+`Connection` accepts the ID wherever it accepts a transaction signature for those methods, typed as `TransactionId`. `connection.sendTransaction` and `connection.sendRawTransaction` return it unchanged; `connection.confirmTransaction`, with a signature string or any confirmation strategy, `connection.getSignatureStatus`, `connection.getSignatureStatuses`, `connection.getSignaturesForAddress`, `connection.onSignature` and `sendAndConfirmRawTransaction` pass it to the RPC:
 
 ```ts
 const {blockhash, lastValidBlockHeight} = await connection.getLatestBlockhash();

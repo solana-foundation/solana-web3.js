@@ -26,6 +26,7 @@ import {
   type Keypair,
   MessageV1,
   type PublicKey,
+  type SerializableTransactionV2,
   type SerializeConfig,
   TransactionMessage,
   type V1TransactionConfig,
@@ -127,7 +128,7 @@ type SignableMessage = {
  * original message bytes until one of those is set, so co-signers sign what
  * the other signers signed.
  */
-export class TransactionV2 {
+export class TransactionV2 implements SerializableTransactionV2 {
   #feePayer?: PublicKey;
   #recentBlockhash?: Blockhash;
   #instructions: InstructionInput[] = [];
@@ -150,6 +151,11 @@ export class TransactionV2 {
     this.#sizeLimit = toSizeLimit(opts?.sizeLimit);
     this.#feePayer = opts?.feePayer;
     this.#recentBlockhash = opts?.recentBlockhash;
+  }
+
+  /** The transaction version, which is always 2 */
+  get version(): 2 {
+    return 2;
   }
 
   /** Maximum size in bytes of the serialized transaction */
