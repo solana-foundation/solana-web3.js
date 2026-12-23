@@ -24,16 +24,16 @@ agent-browser --init-script wallet.js open http://localhost:3000
 
 The wallet shows up as **Test Wallet** in any dApp that discovers wallets through the Wallet Standard registry, such as [`examples/wallet-adapter`](../../examples/wallet-adapter) (run it with `NEXT_PUBLIC_RPC_URL=http://127.0.0.1:8899`).
 
-| Option             | Default                 | Description                                                     |
-| ------------------ | ----------------------- | --------------------------------------------------------------- |
-| `--keypair <path>` | a fresh keypair         | Solana CLI keypair JSON                                         |
-| `--scheme <scheme>` | `ed25519`              | `ed25519` or `ml-dsa-44`, see [ML-DSA-44 accounts](#ml-dsa-44-accounts) |
-| `--rpc <url>`      | `http://127.0.0.1:8899` | Endpoint `solana:signAndSendTransaction` submits to             |
-| `--chain <chain>`  | every `solana:` cluster | Advertised chain, repeatable                                    |
-| `--mode <mode>`    | `auto`                  | `auto` signs immediately, `manual` waits for approval           |
-| `--delay <ms>`     |                         | Wait before each `auto` approval, for demos and loading states  |
-| `--name <name>`    | `Test Wallet`          | Wallet name                                                     |
-| `--out <path>`     | stdout                  | Output file                                                     |
+| Option              | Default                 | Description                                                             |
+| ------------------- | ----------------------- | ----------------------------------------------------------------------- |
+| `--keypair <path>`  | a fresh keypair         | Solana CLI keypair JSON                                                 |
+| `--scheme <scheme>` | `ed25519`               | `ed25519` or `ml-dsa-44`, see [ML-DSA-44 accounts](#ml-dsa-44-accounts) |
+| `--rpc <url>`       | `http://127.0.0.1:8899` | Endpoint `solana:signAndSendTransaction` submits to                     |
+| `--chain <chain>`   | every `solana:` cluster | Advertised chain, repeatable                                            |
+| `--mode <mode>`     | `auto`                  | `auto` signs immediately, `manual` waits for approval                   |
+| `--delay <ms>`      |                         | Wait before each `auto` approval, for demos and loading states          |
+| `--name <name>`     | `Test Wallet`           | Wallet name                                                             |
+| `--out <path>`      | stdout                  | Output file                                                             |
 
 ### Manual approvals
 
@@ -82,7 +82,7 @@ const {approvals, signers, wallet} = await createTestWallet({
 });
 ```
 
-`signers` takes Ed25519 and ML-DSA-44 signers in any mix. `createMlDsa44Signer` derives an ML-DSA-44 signer from a 32-byte seed, and needs `solana:typedSigner` among the features:
+`signers` takes Ed25519 and ML-DSA-44 signers in any mix. `createMlDsa44Signer` derives an ML-DSA-44 signer from a 32-byte seed, and needs `solana:typedSigner` among the features and `2` among the supported transaction versions:
 
 ```ts
 import {createMlDsa44Signer, createTestWallet} from '@solana/test-wallet';

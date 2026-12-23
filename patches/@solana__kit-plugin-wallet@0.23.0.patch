@@ -1,5 +1,5 @@
 diff --git a/dist/index.browser.cjs b/dist/index.browser.cjs
-index 1af190af9c8c0d87b3a3d1dac1039403a13d9fe0..098d213b54befe792ff5ddfd59e62a617870966f 100644
+index 1af190af9c8c0d87b3a3d1dac1039403a13d9fe0..1a29e55ed007a1ed56cfeba142a733d301dddd9a 100644
 --- a/dist/index.browser.cjs
 +++ b/dist/index.browser.cjs
 @@ -39,12 +39,13 @@ function hardenUiWalletAccount(account, wallet) {
@@ -18,20 +18,22 @@ index 1af190af9c8c0d87b3a3d1dac1039403a13d9fe0..098d213b54befe792ff5ddfd59e62a61
        // Optional: like the registry, omit the keys when the wallet doesn't
        // provide them, so the copy has the same shape as the handle.
        ...isImageDataUri(icon) && { icon },
-@@ -67,6 +68,20 @@ function addressMatchesPublicKey(address, publicKey) {
+@@ -67,6 +68,22 @@ function addressMatchesPublicKey(address, publicKey) {
    if (publicKey.length !== 32) return false;
    return kit.getAddressDecoder().decode(publicKey) === address;
  }
 +// True if the account lists `solana:typedSigner` and the wallet describes it as
-+// a typed signer with exactly this address and public key. The address of such
-+// an account can be derived from its public key instead of encoding it. The
-+// derivation is not verified here, because it needs an asynchronous hash.
-+// Validators verify it when they check a typed signature.
++// a typed signer with exactly this address and public key, of a scheme other
++// than Ed25519. The address of such an account is derived from its public key
++// instead of encoding it. The derivation is not verified here, because it needs
++// an asynchronous hash. Validators verify it when they check a typed signature.
++// The address of an Ed25519 account always encodes its public key, so a
++// description never stands in for `addressMatchesPublicKey`.
 +function typedSignerMatches(wallet, features, address, publicKey) {
 +  if (!features.includes("solana:typedSigner")) return false;
 +  try {
 +    const typedSigner = wallet.features["solana:typedSigner"].getTypedSigner(address);
-+    return typedSigner.address === address && publicKeyMatches(typedSigner.publicKey, publicKey);
++    return typedSigner.signatureScheme !== "ed25519" && typedSigner.address === address && publicKeyMatches(typedSigner.publicKey, publicKey);
 +  } catch {
 +    return false;
 +  }
@@ -40,7 +42,7 @@ index 1af190af9c8c0d87b3a3d1dac1039403a13d9fe0..098d213b54befe792ff5ddfd59e62a61
    if (!(bytes instanceof Uint8Array || ArrayBuffer.isView(bytes) && bytes.constructor.name === "Uint8Array")) {
      return null;
 diff --git a/dist/index.browser.mjs b/dist/index.browser.mjs
-index af8632f3f71fe335d5e04aa1f040db72e625b263..8f587e91f3a9478b0889a372c6c1c906b01858c8 100644
+index af8632f3f71fe335d5e04aa1f040db72e625b263..11f4af96d76e1edbcf9367a485007507a0bd133c 100644
 --- a/dist/index.browser.mjs
 +++ b/dist/index.browser.mjs
 @@ -37,12 +37,13 @@ function hardenUiWalletAccount(account, wallet) {
@@ -59,20 +61,22 @@ index af8632f3f71fe335d5e04aa1f040db72e625b263..8f587e91f3a9478b0889a372c6c1c906
        // Optional: like the registry, omit the keys when the wallet doesn't
        // provide them, so the copy has the same shape as the handle.
        ...isImageDataUri(icon) && { icon },
-@@ -65,6 +66,20 @@ function addressMatchesPublicKey(address, publicKey) {
+@@ -65,6 +66,22 @@ function addressMatchesPublicKey(address, publicKey) {
    if (publicKey.length !== 32) return false;
    return getAddressDecoder().decode(publicKey) === address;
  }
 +// True if the account lists `solana:typedSigner` and the wallet describes it as
-+// a typed signer with exactly this address and public key. The address of such
-+// an account can be derived from its public key instead of encoding it. The
-+// derivation is not verified here, because it needs an asynchronous hash.
-+// Validators verify it when they check a typed signature.
++// a typed signer with exactly this address and public key, of a scheme other
++// than Ed25519. The address of such an account is derived from its public key
++// instead of encoding it. The derivation is not verified here, because it needs
++// an asynchronous hash. Validators verify it when they check a typed signature.
++// The address of an Ed25519 account always encodes its public key, so a
++// description never stands in for `addressMatchesPublicKey`.
 +function typedSignerMatches(wallet, features, address, publicKey) {
 +  if (!features.includes("solana:typedSigner")) return false;
 +  try {
 +    const typedSigner = wallet.features["solana:typedSigner"].getTypedSigner(address);
-+    return typedSigner.address === address && publicKeyMatches(typedSigner.publicKey, publicKey);
++    return typedSigner.signatureScheme !== "ed25519" && typedSigner.address === address && publicKeyMatches(typedSigner.publicKey, publicKey);
 +  } catch {
 +    return false;
 +  }

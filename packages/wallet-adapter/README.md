@@ -164,7 +164,7 @@ It is `null` while disconnected, for an account that doesn't list the `solana:ty
 - `solana:signAndSendTransaction` returns the 32-byte ID of a v2 transaction followed by 32 bytes of `0xff`. Any other output is rejected.
 - `signMessage`, `signOffchainMessage` and `signIn` work as described above, for Ed25519 accounts only.
 
-ML-DSA-44 accounts connect only with a build of `@solana/kit-plugin-wallet` that admits accounts whose address doesn't encode their public key. The released plugin drops them. This workspace [patches](../../patches/@solana__kit-plugin-wallet@0.23.0.patch) it; an application that installs `@solana/wallet-adapter` from npm has to apply the same patch until the plugin supports typed signers. v2 transactions signed by Ed25519 accounts don't need it.
+ML-DSA-44 accounts connect only with a build of `@solana/kit-plugin-wallet` that admits an account whose address doesn't encode its public key when `solana:typedSigner` describes it with that address, that public key and a scheme other than Ed25519. The released plugin drops such an account. This workspace [patches](../../patches/@solana__kit-plugin-wallet@0.23.0.patch) it; an application that installs `@solana/wallet-adapter` from npm has to apply the same patch until the plugin supports typed signers. v2 transactions signed by Ed25519 accounts don't need it.
 
 ## Not included
 

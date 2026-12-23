@@ -234,7 +234,7 @@ jobs:
         run: pnpm --filter @solana/wallet-adapter --filter @solana/test-wallet run test:typecheck
 
       - name: Build Test Wallet Init Script
-        run: pnpm --filter @solana/test-wallet run build:bundle
+        run: pnpm --filter @solana/test-wallet run build:bundle && pnpm --filter @solana/test-wallet exec node scripts/init-script.mjs --scheme ml-dsa-44 --out dist/test-wallet-ml-dsa-44.js
 
       - name: Run Unit Tests
         run: pnpm --filter @solana/wallet-adapter --filter @solana/test-wallet run test:unit

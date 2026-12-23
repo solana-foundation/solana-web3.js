@@ -49,7 +49,7 @@ export interface TestWalletOptions {
   name?: string;
   /** JSON-RPC endpoint used by `solana:signAndSendTransaction` to submit. */
   rpcUrl?: string;
-  /** Ed25519 or ML-DSA-44 signers. An ML-DSA-44 signer requires `solana:typedSigner`. */
+  /** Ed25519 or ML-DSA-44 signers. An ML-DSA-44 signer requires `solana:typedSigner` and transaction version `2`. */
   signers?: readonly (KeyPairSigner | TypedSigner)[];
   supportedTransactionVersions?: readonly ('legacy' | 0 | 1 | 2)[];
 }
@@ -96,9 +96,7 @@ function summarizeTransaction(wire: Uint8Array) {
  * passes through `approvals`, which signs immediately in `auto` mode and waits
  * for an explicit decision in `manual` mode.
  */
-export async function createTestWallet<
-  TSigner extends KeyPairSigner | TypedSigner = KeyPairSigner,
->(options: TestWalletOptions & {signers?: readonly TSigner[]} = {}) {
+export async function createTestWallet(options: TestWalletOptions = {}) {
   const {
     chains = ['solana:devnet'] as const,
     features = [
@@ -137,13 +135,17 @@ export async function createTestWallet<
           signatureScheme: 'ed25519' as const,
         },
   );
-  if (
-    !features.includes('solana:typedSigner') &&
-    typedSigners.some(({signatureScheme}) => signatureScheme !== 'ed25519')
-  ) {
-    throw new Error(
-      'Add `solana:typedSigner` to the features of createTestWallet to use an ML-DSA-44 signer.',
-    );
+  if (typedSigners.some(({signatureScheme}) => signatureScheme !== 'ed25519')) {
+    if (!features.includes('solana:typedSigner')) {
+      throw new Error(
+        'Add `solana:typedSigner` to the features of createTestWallet to use an ML-DSA-44 signer.',
+      );
+    }
+    if (!supportedTransactionVersions.includes(2)) {
+      throw new Error(
+        'Add `2` to the supportedTransactionVersions of createTestWallet to use an ML-DSA-44 signer.',
+      );
+    }
   }
   const accounts = typedSigners.map(
     ({address, publicKey, signatureScheme}) => ({
@@ -242,16 +244,24 @@ export async function createTestWallet<
             ...summarizeTransaction(transaction),
           })),
         );
+        // Every input is signed before any is sent, so that a rejected input
+        // leaves nothing submitted.
+        const signedTransactions = await Promise.all(
+          inputs.map(({account, transaction}) =>
+            signWireTransaction(signerFor(account), transaction),
+          ),
+        );
         return await Promise.all(
-          inputs.map(async ({account, transaction}) => {
-            const signed = await signWireTransaction(
-              signerFor(account),
-              transaction,
-            );
+          signedTransactions.map(async signed => {
             const signature = await sendSignedTransaction(signed);
             // A v2 transaction is looked up by its ID, padded with 0xff to the
             // length of a signature. The RPC returns the ID as hex.
             if (summarizeTransaction(signed).version === 2) {
+              if (!/^[0-9a-f]{64}$/i.test(signature)) {
+                throw new Error(
+                  `The RPC returned an invalid v2 transaction ID: ${signature}.`,
+                );
+              }
               const padded = new Uint8Array(64).fill(0xff);
               padded.set(getBase16Encoder().encode(signature));
               return {signature: padded};
@@ -473,7 +483,7 @@ export async function createTestWallet<
     accounts,
     approvals,
     listeners,
-    signers: signers as readonly TSigner[],
+    signers,
     wallet,
   };
 }

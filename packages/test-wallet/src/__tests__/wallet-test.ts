@@ -286,6 +286,15 @@ describe('createTestWallet with an ML-DSA-44 signer', () => {
     ).rejects.toThrow('solana:typedSigner');
   });
 
+  it('requires transaction version 2', async () => {
+    await expect(
+      createTestWallet({
+        features: ['solana:signTransaction', 'solana:typedSigner'],
+        signers: [await createMlDsa44Signer(SEED)],
+      }),
+    ).rejects.toThrow('supportedTransactionVersions');
+  });
+
   it('lists the features that each account supports', async () => {
     const {ed25519Signer, mlDsaSigner, wallet} = await mixedWallet();
     expect(wallet.accounts).toMatchObject([
@@ -338,6 +347,7 @@ describe('createTestWallet with an ML-DSA-44 signer', () => {
       features: ['standard:connect', 'solana:typedSigner'],
       mode: 'manual',
       signers: [signer],
+      supportedTransactionVersions: [2],
     });
     const {getTypedSigner} = wallet.features['solana:typedSigner']!;
     const connect = wallet.features['standard:connect']!.connect();
@@ -393,18 +403,35 @@ describe('createTestWallet with an ML-DSA-44 signer', () => {
     ).toBe(true);
   });
 
-  it('rejects a transaction that carries no typed signatures', async () => {
-    const {mlDsaSigner, wallet} = await mixedWallet();
-    const transaction = getTransactionEncoder().encode(
-      compileTransaction(memoTransactionMessage(mlDsaSigner.address)),
-    );
-    await expect(
-      wallet.features['solana:signTransaction']!.signTransaction({
-        account: {address: mlDsaSigner.address},
-        transaction: new Uint8Array(transaction),
-      }),
-    ).rejects.toThrow('version');
-  });
+  it.each(['legacy', 0, 1] as const)(
+    'rejects a %s transaction, which carries no typed signatures',
+    async version => {
+      const {mlDsaSigner, wallet} = await mixedWallet();
+      const transaction = getTransactionEncoder().encode(
+        compileTransaction(
+          pipe(
+            createTransactionMessage({version}),
+            message =>
+              setTransactionMessageFeePayer(mlDsaSigner.address, message),
+            message =>
+              setTransactionMessageLifetimeUsingBlockhash(
+                {
+                  blockhash: '11111111111111111111111111111111' as Blockhash,
+                  lastValidBlockHeight: 0n,
+                },
+                message,
+              ),
+          ),
+        ),
+      );
+      await expect(
+        wallet.features['solana:signTransaction']!.signTransaction({
+          account: {address: mlDsaSigner.address},
+          transaction: new Uint8Array(transaction),
+        }),
+      ).rejects.toThrow('can only sign v2 transactions');
+    },
+  );
 
   it('summarizes a v2 transaction', async () => {
     const signer = await createMlDsa44Signer(SEED);
@@ -451,6 +478,44 @@ describe('createTestWallet with an ML-DSA-44 signer', () => {
     expect(Buffer.from(output!.signature).toString('hex')).toBe(
       transactionId + 'ff'.repeat(32),
     );
+  });
+
+  it.each([
+    [
+      'a base58 signature',
+      '5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW',
+    ],
+    ['a short hex string', 'ab'.repeat(31)],
+  ])('rejects %s as the ID of a v2 transaction', async (_, result) => {
+    const {mlDsaSigner, wallet} = await mixedWallet();
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json({result})));
+    await expect(
+      wallet.features['solana:signAndSendTransaction']!.signAndSendTransaction({
+        account: {address: mlDsaSigner.address},
+        transaction: v2Transaction(mlDsaSigner.address).wire,
+      }),
+    ).rejects.toThrow('invalid v2 transaction ID');
+  });
+
+  it('sends nothing when it rejects one transaction of a batch', async () => {
+    const {mlDsaSigner, wallet} = await mixedWallet();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const account = {address: mlDsaSigner.address};
+    await expect(
+      wallet.features['solana:signAndSendTransaction']!.signAndSendTransaction(
+        {account, transaction: v2Transaction(mlDsaSigner.address).wire},
+        {
+          account,
+          transaction: new Uint8Array(
+            getTransactionEncoder().encode(
+              compileTransaction(memoTransactionMessage(mlDsaSigner.address)),
+            ),
+          ),
+        },
+      ),
+    ).rejects.toThrow('can only sign v2 transactions');
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('versions the transaction features by the transactions they accept', async () => {
@@ -506,6 +571,7 @@ describe('createTestWallet with an ML-DSA-44 signer', () => {
     const {wallet} = await createTestWallet({
       features: ['solana:signIn', 'solana:typedSigner'],
       signers: [await createMlDsa44Signer(SEED)],
+      supportedTransactionVersions: [2],
     });
     await expect(
       wallet.features['solana:signIn']!.signIn({domain: 'example.com'}),

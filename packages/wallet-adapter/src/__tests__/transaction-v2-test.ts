@@ -152,6 +152,7 @@ describe('typed signer accounts', () => {
     ['is missing', () => undefined],
     ['has another address', () => ({address: BLOCKHASH})],
     ['has another public key', () => ({publicKey: new Uint8Array(1312)})],
+    ['has the Ed25519 scheme', () => ({signatureScheme: 'ed25519'})],
     [
       'throws',
       () => {
@@ -173,7 +174,6 @@ describe('typed signer accounts', () => {
   it.each([
     ['ML-DSA-44', 'an invalid bump', {bump: 256}],
     ['ML-DSA-44', 'an unknown scheme', {signatureScheme: 'other'}],
-    ['ML-DSA-44', 'the Ed25519 scheme', {signatureScheme: 'ed25519'}],
     ['Ed25519', 'another address', {address: BLOCKHASH}],
     ['Ed25519', 'another public key', {publicKey: new Uint8Array(32)}],
   ])(
