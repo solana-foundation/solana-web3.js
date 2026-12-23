@@ -247,6 +247,9 @@ importers:
 
   packages/wallet-adapter:
     dependencies:
+      '@noble/post-quantum':
+        specifier: ^0.8.0
+        version: 0.8.0
       '@solana/kit-plugin-wallet':
         specifier: ^0.23.0
         version: 0.23.0(patch_hash=81e7ab67a423c18a0e2b4119d737b74f7e17d358d9cc00521d739f83b498732d)(@solana/kit@8.7.0-experimental-20261222145545(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))(react@19.3.1)(typescript@5.9.3)

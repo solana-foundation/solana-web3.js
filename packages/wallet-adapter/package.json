@@ -99,6 +99,7 @@
     }
   },
   "dependencies": {
+    "@noble/post-quantum": "^0.8.0",
     "@solana/kit-plugin-wallet": "^0.23.0",
     "@solana/wallet-standard-features": "catalog:",
     "@solana/wallet-standard-util": "catalog:",
