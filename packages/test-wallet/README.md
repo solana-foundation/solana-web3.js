@@ -39,7 +39,7 @@ The default Ed25519 account signs legacy, v0, v1 and v2 transactions, and v2 nee
 
 ### Manual approvals
 
-With `--mode manual`, every connect and signing request waits until the agent decides it through `window.__testWallet`. Silent connects (autoconnect) never prompt: they return only accounts the agent already approved, so autoconnect finds nothing until a regular connect is approved. In `auto` mode they connect right away.
+With `--mode manual`, every connect and signing request waits until the agent decides it through `window.__testWallet`. Silent connects (autoconnect) never prompt: they return only accounts the agent already approved, so autoconnect finds nothing until a regular connect is approved. In `auto` mode they connect right away. An invalid `solana:signIn` or `solana:signOffchainMessage` request rejects without waiting.
 
 ```shell
 agent-browser eval 'window.__testWallet.pending()'
@@ -68,11 +68,12 @@ The Wallet Standard has no ML-DSA-44 support, so the wallet follows a [draft](ht
 - `solana:typedSigner` describes connected accounts: `getTypedSigner(address)` returns the signature scheme, address and public key, and the bump of an ML-DSA-44 account.
 - `solana:signTransaction` and `solana:signAndSendTransaction` have version `2.0.0` when they support v2 transactions.
 - The `signature` that `solana:signAndSendTransaction` returns for a v2 transaction is the 32-byte transaction ID followed by 32 bytes of `0xff`.
-- A wallet with an ML-DSA-44 signer has version `2.0.0` of `solana:signIn` and of `solana:signOffchainMessage`, which signs offchain message versions `1` and `2`. A wallet with only Ed25519 signers has versions `1.1.0` and `1.0.0`, signs only version `1` offchain messages and also signs in without one.
+- A wallet with an ML-DSA-44 signer has version `2.0.0` of `solana:signIn` and of `solana:signOffchainMessage`, which signs offchain message versions `1` and `2`. Only an ML-DSA-44 signer gives a wallet these versions. A wallet with only Ed25519 signers has versions `1.1.0` and `1.0.0`: it ignores `messageVersion` and signs version `1` offchain messages, and it signs raw Sign In With Solana when `useOffchainMessage` is omitted.
 - An ML-DSA-44 account lists `solana:signIn` and `solana:signOffchainMessage` when the wallet has them, but never `solana:signMessage`. It signs only version 2 offchain messages, with its address as the ML-DSA-44 context string.
 - The outputs of the `2.0.0` message features have a `signatureType`, and their `signature` is the signature alone: 64 bytes for Ed25519, 2,420 bytes for ML-DSA-44.
 - Version `2.0.0` of `solana:signIn` requires `useOffchainMessage` with `messageVersion` `1` or `2`, and signs an offchain message whose only signer is the account. Without an `address`, it picks the first account that can sign that version.
-- For a version 2 offchain message, `requiredSigners` has 1 to 255 distinct 32-byte addresses, the account's among them, and `message` is non-empty text without unpaired surrogates.
+- On a wallet with an ML-DSA-44 signer, an approved sign-in connects its accounts, so `solana:typedSigner` describes the signed-in account without a `standard:connect` first.
+- For a version 2 offchain message, `requiredSigners` has 1 to 255 distinct 32-byte addresses, the account's among them, and `message` is non-empty text without unpaired surrogates. For a version 1 message, a `2.0.0` wallet also requires 32-byte `requiredSigners` entries that include the account.
 - Version `2.0.0` of `solana:signOffchainMessage` rejects a message whose first line is that of a sign-in message for a domain other than the page's host.
 
 Not implemented: the draft's rules for which inputs `solana:signMessage` must reject, and rejecting a `solana:signIn` input whose `domain` isn't the app's.
@@ -90,7 +91,7 @@ const {approvals, signers, wallet} = await createTestWallet({
 });
 ```
 
-`signers` takes Ed25519 and ML-DSA-44 signers in any mix. `createMlDsa44Signer` derives an ML-DSA-44 signer from a 32-byte seed, and needs `solana:typedSigner` among the features and `2` among the supported transaction versions. A wallet with `solana:signIn` or `solana:signOffchainMessage` takes only ML-DSA-44 signers from `createMlDsa44Signer`:
+`signers` takes Ed25519 and ML-DSA-44 signers in any mix. `createMlDsa44Signer` derives an ML-DSA-44 signer from a 32-byte seed, and needs `solana:typedSigner` among the features and `2` among the supported transaction versions:
 
 ```ts
 import {createMlDsa44Signer, createTestWallet} from '@solana/test-wallet';
@@ -105,3 +106,7 @@ const {wallet} = await createTestWallet({
   supportedTransactionVersions: [2],
 });
 ```
+
+In a wallet with `solana:signIn` or `solana:signOffchainMessage`, every ML-DSA-44 signer must come from `createMlDsa44Signer`.
+
+A sign-in without a `domain` takes `window.location.host`, and a `2.0.0` wallet also reads it for an offchain message whose first line is that of a sign-in message. A test that does either outside a browser-like environment needs a `window`.

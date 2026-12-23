@@ -92,42 +92,6 @@ function summarizeTransaction(wire: Uint8Array) {
   };
 }
 
-/** The version 2 offchain message that `address` is asked to sign. */
-function encodeOffchainMessageV2(
-  address: string,
-  content: string,
-  requiredSigners: readonly Uint8Array[],
-): Uint8Array {
-  const base16 = getBase16Decoder();
-  // Hex strings sort in the order of the bytes that they encode.
-  const signers = requiredSigners.map(signer => base16.decode(signer)).sort();
-  if (
-    signers.length < 1 ||
-    signers.length > 255 ||
-    requiredSigners.some(signer => signer.length !== 32) ||
-    new Set(signers).size !== signers.length
-  ) {
-    throw new Error(
-      '`requiredSigners` must be 1 to 255 distinct 32-byte addresses.',
-    );
-  }
-  const addressBytes = getAddressEncoder().encode(address as Address);
-  if (!signers.includes(base16.decode(addressBytes))) {
-    throw new Error(`\`requiredSigners\` must include ${address}.`);
-  }
-  if (!content || /\p{Surrogate}/u.test(content)) {
-    throw new Error('`message` must be non-empty, well-formed text.');
-  }
-  return new Uint8Array([
-    0xff,
-    ...new TextEncoder().encode('solana offchain'),
-    2,
-    signers.length,
-    ...getBase16Encoder().encode(signers.join('')),
-    ...new TextEncoder().encode(content),
-  ]);
-}
-
 /** Rejects a message that signs in to a domain other than the page's host. */
 function assertSignInDomain(message: string): void {
   const suffix = ' wants you to sign in with your Solana account:';
@@ -240,7 +204,7 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
         !(messageVersion === 1 && 'scheme' in signerFor(address)),
     );
     if (!account) {
-      throw new Error('No test wallet account supports solana:signIn.');
+      throw new Error('No test wallet account can sign this sign-in request.');
     }
     return account.address;
   }
@@ -248,23 +212,89 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
     return typedSigners.find(signer => signer.address === address)!
       .signatureScheme;
   }
+  /** The offchain message of version `messageVersion` that `address` is asked to sign. */
+  function encodeOffchainMessage(
+    address: string,
+    messageVersion: number | undefined,
+    content: string,
+    requiredSigners: readonly Uint8Array[],
+  ): Uint8Array {
+    if (messageVersion !== 1 && messageVersion !== 2) {
+      throw new Error(
+        `Unsupported offchain message version ${messageVersion}.`,
+      );
+    }
+    const base16 = getBase16Decoder();
+    // Hex strings sort in the order of the bytes that they encode.
+    const signers = requiredSigners.map(signer => base16.decode(signer)).sort();
+    // Version 1.0.0 of the feature leaves the checks to Kit's encoder.
+    if (hasMlDsa44Signer) {
+      if (messageVersion === 1 && 'scheme' in signerFor(address)) {
+        throw new Error(
+          `ML-DSA-44 test wallet account ${address} can only sign version 2 offchain messages.`,
+        );
+      }
+      if (
+        requiredSigners.some(signer => signer.length !== 32) ||
+        (messageVersion === 2 &&
+          (signers.length < 1 ||
+            signers.length > 255 ||
+            new Set(signers).size !== signers.length))
+      ) {
+        throw new Error(
+          '`requiredSigners` must be 1 to 255 distinct 32-byte addresses.',
+        );
+      }
+      const addressBytes = getAddressEncoder().encode(address as Address);
+      if (!signers.includes(base16.decode(addressBytes))) {
+        throw new Error(`\`requiredSigners\` must include ${address}.`);
+      }
+    }
+    if (messageVersion === 1) {
+      return new Uint8Array(
+        getOffchainMessageV1Encoder().encode({
+          content,
+          requiredSignatories: requiredSigners.map(publicKey => ({
+            address: getAddressDecoder().decode(publicKey),
+          })),
+          version: 1,
+        }),
+      );
+    }
+    if (!content || /\p{Surrogate}/u.test(content)) {
+      throw new Error('`message` must be non-empty, well-formed text.');
+    }
+    return new Uint8Array([
+      0xff,
+      ...new TextEncoder().encode('solana offchain'),
+      2,
+      signers.length,
+      ...getBase16Encoder().encode(signers.join('')),
+      ...new TextEncoder().encode(content),
+    ]);
+  }
   async function signBytes(
     signer: TestWalletSigner,
     bytes: Uint8Array,
-    offchainMessageVersion?: 1 | 2,
   ): Promise<Uint8Array> {
     if ('scheme' in signer) {
-      if (offchainMessageVersion !== 2 || !('signBytes' in signer)) {
-        throw new Error(
-          `ML-DSA-44 test wallet account ${signer.address} can only sign version 2 offchain messages.`,
-        );
-      }
-      return await signer.signBytes(bytes);
+      throw new Error(
+        `ML-DSA-44 test wallet account ${signer.address} can only sign version 2 offchain messages.`,
+      );
     }
     const [signatures] = await signer.signMessages([
       createSignableMessage(bytes),
     ]);
     return new Uint8Array(signatures![signer.address]!);
+  }
+  /** Signs a sign-in or offchain message that passed the checks before approval. */
+  async function signApprovedMessage(
+    signer: TestWalletSigner,
+    bytes: Uint8Array,
+  ): Promise<Uint8Array> {
+    return 'signBytes' in signer
+      ? await signer.signBytes(bytes)
+      : await signBytes(signer, bytes);
   }
   // Real wallets expose no accounts until the user approves a connection.
   let connectedAccounts: typeof accounts = [];
@@ -356,6 +386,8 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
           [field: string]: unknown;
         }[]
       ) => {
+        // Each request is checked and encoded before approval, so that an
+        // invalid one rejects without a prompt.
         const requests = (inputs.length ? inputs : [{}]).map(
           ({useOffchainMessage, ...input}) => {
             // Version 1.1.0 of the feature signs every offchain message as
@@ -363,23 +395,6 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
             const messageVersion = hasMlDsa44Signer
               ? useOffchainMessage?.messageVersion
               : useOffchainMessage && (1 as const);
-            return {
-              ...input,
-              address: input.address ?? defaultSignInAddress(messageVersion),
-              messageVersion,
-            };
-          },
-        );
-        await approvals.request(
-          'solana:signIn',
-          requests.map(({address, domain, statement}) => ({
-            account: address,
-            domain: domain ?? window.location.host,
-            statement,
-          })),
-        );
-        return await Promise.all(
-          requests.map(async ({messageVersion, ...input}) => {
             if (
               hasMlDsa44Signer &&
               messageVersion !== 1 &&
@@ -389,46 +404,61 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
                 'solana:signIn requires `useOffchainMessage` with `messageVersion` 1 or 2.',
               );
             }
-            const account = accountFor(input.address);
+            const account = accountFor(
+              input.address ?? defaultSignInAddress(messageVersion),
+            );
+            const domain = input.domain ?? window.location.host;
             const text = createSignInMessageText({
               ...input,
               address: account.address,
-              domain: input.domain ?? window.location.host,
+              domain,
             });
-            const signedMessage =
-              messageVersion === 2
-                ? encodeOffchainMessageV2(account.address, text, [
-                    new Uint8Array(
-                      getAddressEncoder().encode(account.address as Address),
-                    ),
-                  ])
-                : messageVersion === 1
-                  ? new Uint8Array(
-                      getOffchainMessageV1Encoder().encode({
-                        content: text,
-                        requiredSignatories: [
-                          {address: account.address as Address},
-                        ],
-                        version: 1,
-                      }),
-                    )
-                  : new TextEncoder().encode(text);
-            const signer = signerFor(account.address);
+            const signedMessage = messageVersion
+              ? encodeOffchainMessage(account.address, messageVersion, text, [
+                  new Uint8Array(
+                    getAddressEncoder().encode(account.address as Address),
+                  ),
+                ])
+              : new TextEncoder().encode(text);
             return {
               account,
-              signature: await signBytes(signer, signedMessage, messageVersion),
+              domain,
+              messageVersion,
               signedMessage,
-              ...(messageVersion && {
-                signedMessageFormat: {
-                  kind: 'offchainMessage' as const,
-                  messageVersion,
-                },
-              }),
-              ...(hasMlDsa44Signer && {
-                signatureType: signatureSchemeOf(account.address),
-              }),
+              statement: input.statement,
             };
-          }),
+          },
+        );
+        await approvals.request(
+          'solana:signIn',
+          requests.map(({account, domain, messageVersion, statement}) => ({
+            account: account.address,
+            domain,
+            statement,
+            ...(hasMlDsa44Signer && {messageVersion}),
+          })),
+        );
+        // A sign-in connects the accounts, which `solana:typedSigner` describes
+        // only while they are connected.
+        if (hasMlDsa44Signer) connectedAccounts = accounts;
+        return await Promise.all(
+          requests.map(async ({account, messageVersion, signedMessage}) => ({
+            account,
+            signature: await signApprovedMessage(
+              signerFor(account.address),
+              signedMessage,
+            ),
+            signedMessage,
+            ...(messageVersion && {
+              signedMessageFormat: {
+                kind: 'offchainMessage' as const,
+                messageVersion,
+              },
+            }),
+            ...(hasMlDsa44Signer && {
+              signatureType: signatureSchemeOf(account.address),
+            }),
+          })),
         );
       },
       version: hasMlDsa44Signer ? ('2.0.0' as const) : ('1.1.0' as const),
@@ -470,54 +500,41 @@ export async function createTestWallet(options: TestWalletOptions = {}) {
         }[]
       ) => {
         const inputs = requests.map(
-          ({account, message, messageVersion, requiredSigners}) => ({
-            account: account.address,
-            message,
+          ({account, message, messageVersion, requiredSigners}) => {
             // Version 1.0.0 of the feature signs version 1 messages only.
-            messageVersion: hasMlDsa44Signer ? messageVersion : (1 as const),
-            requiredSigners: requiredSigners.map(publicKey =>
-              publicKey.slice(),
-            ),
-          }),
+            const version = hasMlDsa44Signer ? messageVersion : (1 as const);
+            const signedOffchainMessage = encodeOffchainMessage(
+              account.address,
+              version,
+              message,
+              requiredSigners,
+            );
+            if (hasMlDsa44Signer) assertSignInDomain(message);
+            return {
+              account: account.address,
+              message,
+              messageVersion: version,
+              signedOffchainMessage,
+              signer: signerFor(account.address),
+            };
+          },
         );
         await approvals.request(
           'solana:signOffchainMessage',
-          inputs.map(({account, message}) => ({account, message})),
+          inputs.map(({account, message, messageVersion}) => ({
+            account,
+            message,
+            ...(hasMlDsa44Signer && {messageVersion}),
+          })),
         );
         return await Promise.all(
-          inputs.map(
-            async ({account, message, messageVersion, requiredSigners}) => {
-              if (messageVersion !== 1 && messageVersion !== 2) {
-                throw new Error(
-                  `Unsupported offchain message version ${messageVersion}.`,
-                );
-              }
-              if (hasMlDsa44Signer) assertSignInDomain(message);
-              const signedOffchainMessage =
-                messageVersion === 2
-                  ? encodeOffchainMessageV2(account, message, requiredSigners)
-                  : new Uint8Array(
-                      getOffchainMessageV1Encoder().encode({
-                        content: message,
-                        requiredSignatories: requiredSigners.map(publicKey => ({
-                          address: getAddressDecoder().decode(publicKey),
-                        })),
-                        version: 1,
-                      }),
-                    );
-              return {
-                signature: await signBytes(
-                  signerFor(account),
-                  signedOffchainMessage,
-                  messageVersion,
-                ),
-                signedOffchainMessage,
-                ...(hasMlDsa44Signer && {
-                  signatureType: signatureSchemeOf(account),
-                }),
-              };
-            },
-          ),
+          inputs.map(async ({account, signedOffchainMessage, signer}) => ({
+            signature: await signApprovedMessage(signer, signedOffchainMessage),
+            signedOffchainMessage,
+            ...(hasMlDsa44Signer && {
+              signatureType: signatureSchemeOf(account),
+            }),
+          })),
         );
       },
       supportedMessageVersions: hasMlDsa44Signer

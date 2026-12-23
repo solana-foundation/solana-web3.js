@@ -694,7 +694,7 @@ describe('createTestWallet with an ML-DSA-44 signer', () => {
         domain: 'example.com',
         useOffchainMessage: {messageVersion: 1},
       }),
-    ).rejects.toThrow('No test wallet account supports solana:signIn.');
+    ).rejects.toThrow('No test wallet account can sign this sign-in request.');
     expect(approvals.pending()).toEqual([]);
   });
 
@@ -782,6 +782,36 @@ describe('createTestWallet with an ML-DSA-44 signer', () => {
     ).rejects.toThrow(error);
   });
 
+  it.each([
+    [
+      'signers without the account',
+      () => [otherSigner(1)],
+      '`requiredSigners` must include',
+    ],
+    [
+      'a 1,312-byte signer',
+      (own: Uint8Array) => {
+        const long = new Uint8Array(1312);
+        long.set(own);
+        return [long];
+      },
+      signersError,
+    ],
+  ])(
+    'rejects a version 1 offchain message with %s',
+    async (_, requiredSigners, error) => {
+      const {ed25519Signer, wallet} = await mixedWallet();
+      await expect(
+        wallet.features['solana:signOffchainMessage']!.signOffchainMessage({
+          account: {address: ed25519Signer.address},
+          message: 'gm',
+          messageVersion: 1,
+          requiredSigners: requiredSigners(addressBytes(ed25519Signer.address)),
+        }),
+      ).rejects.toThrow(error);
+    },
+  );
+
   it('signs a version 2 offchain message with 255 signers', async () => {
     const {mlDsaSigner, wallet} = await mixedWallet();
     const [output] = await wallet.features[
@@ -815,6 +845,209 @@ describe('createTestWallet with an ML-DSA-44 signer', () => {
       await expect(sign('app.test')).resolves.toHaveLength(1);
     },
   );
+});
+
+describe('sign-in and offchain message requests in manual mode', () => {
+  /** An ML-DSA-44 wallet and an Ed25519-only wallet that hold every request. */
+  async function manualMessageWallets() {
+    const features = [
+      'solana:signIn',
+      'solana:signOffchainMessage',
+      'solana:typedSigner',
+    ] as const;
+    const mlDsaSigner = await createMlDsa44Signer(SEED);
+    const ed25519Signer = await generateKeyPairSigner();
+    const mlDsa = await createTestWallet({
+      features,
+      mode: 'manual',
+      signers: [mlDsaSigner],
+      supportedTransactionVersions: [2],
+    });
+    const ed25519 = await createTestWallet({
+      features,
+      mode: 'manual',
+      signers: [ed25519Signer],
+    });
+    return {ed25519, ed25519Signer, mlDsa, mlDsaSigner};
+  }
+
+  it('rejects an invalid sign-in without asking for approval', async () => {
+    const {ed25519, mlDsa, mlDsaSigner} = await manualMessageWallets();
+    const invalid = [
+      [
+        mlDsa,
+        {address: mlDsaSigner.address, messageVersion: 1},
+        'can only sign version 2',
+      ],
+      [
+        ed25519,
+        {address: MEMO_PROGRAM, messageVersion: 1},
+        'Unknown test wallet account',
+      ],
+    ] as const;
+    for (const [
+      {approvals, wallet},
+      {address, messageVersion},
+      error,
+    ] of invalid) {
+      const signing = wallet.features['solana:signIn']!.signIn({
+        address,
+        domain: 'example.com',
+        useOffchainMessage: {messageVersion},
+      });
+      expect(approvals.pending()).toEqual([]);
+      await expect(signing).rejects.toThrow(error);
+    }
+  });
+
+  it('rejects an invalid offchain message without asking for approval', async () => {
+    const {ed25519, ed25519Signer, mlDsa, mlDsaSigner} =
+      await manualMessageWallets();
+    const own = addressBytes(ed25519Signer.address);
+    const invalid = [
+      [
+        mlDsa,
+        {
+          account: {address: mlDsaSigner.address},
+          message: '',
+          messageVersion: 2,
+          requiredSigners: [addressBytes(mlDsaSigner.address)],
+        },
+        'non-empty, well-formed',
+      ],
+      [
+        ed25519,
+        {
+          account: {address: ed25519Signer.address},
+          message: 'gm',
+          messageVersion: 1,
+          requiredSigners: [own, own],
+        },
+        'no more than once',
+      ],
+    ] as const;
+    for (const [{approvals, wallet}, request, error] of invalid) {
+      const signing =
+        wallet.features['solana:signOffchainMessage']!.signOffchainMessage(
+          request,
+        );
+      expect(approvals.pending()).toEqual([]);
+      await expect(signing).rejects.toThrow(error);
+    }
+  });
+
+  it('shows the approver the message version', async () => {
+    const {mlDsa, mlDsaSigner} = await manualMessageWallets();
+    const {approvals, wallet} = mlDsa;
+    const account = mlDsaSigner.address;
+    void wallet.features['solana:signIn']!.signIn({
+      domain: 'example.com',
+      useOffchainMessage: {messageVersion: 2},
+    });
+    void wallet.features['solana:signOffchainMessage']!.signOffchainMessage({
+      account: {address: account},
+      message: 'gm',
+      messageVersion: 2,
+      requiredSigners: [addressBytes(account)],
+    });
+    expect(approvals.pending().map(({inputs}) => inputs)).toEqual([
+      [
+        {
+          account,
+          domain: 'example.com',
+          messageVersion: 2,
+          statement: undefined,
+        },
+      ],
+      [{account, message: 'gm', messageVersion: 2}],
+    ]);
+  });
+
+  it('connects the accounts of a signed-in ML-DSA-44 wallet', async () => {
+    const {mlDsa, mlDsaSigner} = await manualMessageWallets();
+    const {approvals, wallet} = mlDsa;
+    const {getTypedSigner} = wallet.features['solana:typedSigner']!;
+    const signing = wallet.features['solana:signIn']!.signIn({
+      domain: 'example.com',
+      useOffchainMessage: {messageVersion: 2},
+    });
+    expect(wallet.accounts).toEqual([]);
+    approvals.approve(1);
+    const [output] = await signing;
+    expect(wallet.accounts).toEqual([output!.account]);
+    expect(getTypedSigner(output!.account.address)).toMatchObject({
+      address: mlDsaSigner.address,
+      signatureScheme: 'ml-dsa-44',
+    });
+  });
+});
+
+describe('createTestWallet with only Ed25519 signers', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function ed25519Wallet() {
+    const {signers, wallet} = await createTestWallet({
+      features: ['solana:signIn', 'solana:signOffchainMessage'],
+    });
+    return {address: signers[0]!.address, wallet};
+  }
+
+  it('signs in with raw Sign In With Solana', async () => {
+    const {address, wallet} = await ed25519Wallet();
+    const [output] = await wallet.features['solana:signIn']!.signIn({
+      domain: 'example.com',
+    });
+    expect(Object.keys(output!).sort()).toEqual([
+      'account',
+      'signature',
+      'signedMessage',
+    ]);
+    expect(new TextDecoder().decode(output!.signedMessage)).toBe(
+      `example.com wants you to sign in with your Solana account:\n${address}`,
+    );
+    expect(wallet.accounts).toEqual([]);
+  });
+
+  it('signs a version 1 sign-in when asked for version 2', async () => {
+    const {wallet} = await ed25519Wallet();
+    const [output] = await wallet.features['solana:signIn']!.signIn({
+      domain: 'example.com',
+      useOffchainMessage: {messageVersion: 2},
+    });
+    expect(Object.keys(output!).sort()).toEqual([
+      'account',
+      'signature',
+      'signedMessage',
+      'signedMessageFormat',
+    ]);
+    expect(output!.signedMessageFormat!.messageVersion).toBe(1);
+    expect(
+      getOffchainMessageV1Decoder().decode(output!.signedMessage).version,
+    ).toBe(1);
+  });
+
+  it('signs a version 1 offchain message that signs in to another domain', async () => {
+    vi.stubGlobal('window', {location: {host: 'app.test'}});
+    const {address, wallet} = await ed25519Wallet();
+    const message = `evil.test wants you to sign in with your Solana account:\n${address}`;
+    const [output] = await wallet.features[
+      'solana:signOffchainMessage'
+    ]!.signOffchainMessage({
+      account: {address},
+      message,
+      messageVersion: 2,
+      requiredSigners: [addressBytes(address)],
+    });
+    expect(Object.keys(output!).sort()).toEqual([
+      'signature',
+      'signedOffchainMessage',
+    ]);
+    expect(
+      getOffchainMessageV1Decoder().decode(output!.signedOffchainMessage),
+    ).toMatchObject({content: message, version: 1});
+  });
 });
 
 describe('offchain message version 2 test vectors', () => {
