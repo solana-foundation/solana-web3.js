@@ -2754,6 +2754,31 @@ describe('Connection', function () {
     }
   });
 
+  if (mockServer) {
+    it('request airdrop forwards recentBlockhash', async () => {
+      const recipient = (await Keypair.generate()).publicKey;
+      const signature =
+        '2V4fAa12MU5kgwwPmR8xmf2QQ6QkAUf68giQ89vZat4N8fCbN4ec4D8ZGxL8Liyp8xjJ1wvH6XhRar4gbmQjP5wM';
+      await mockRpcResponse({
+        method: 'requestAirdrop',
+        params: [
+          recipient.toBase58(),
+          LAMPORTS_PER_SOL,
+          {commitment: 'confirmed', recentBlockhash: SAMPLE_BLOCKHASH},
+        ],
+        value: signature,
+      });
+
+      const result = await connection.requestAirdrop(
+        recipient,
+        LAMPORTS_PER_SOL,
+        {recentBlockhash: SAMPLE_BLOCKHASH},
+      );
+
+      expect(result).to.eq(signature);
+    });
+  }
+
   if (isLive) {
     it('get vote accounts', async () => {
       const voteAccounts = await connection.getVoteAccounts();
@@ -9123,6 +9148,46 @@ describe('Connection', function () {
     }
   });
 
+  if (mockServer) {
+    it('get blocks forwards minContextSlot', async () => {
+      await mockRpcResponse({
+        method: 'getBlocks',
+        params: [5, null, {commitment: 'confirmed', minContextSlot: 123}],
+        value: [5, 6, 7],
+      });
+      await mockRpcResponse({
+        method: 'getBlocks',
+        params: [5, 8, {commitment: 'confirmed', minContextSlot: 123}],
+        value: [5, 6, 7, 8],
+      });
+
+      const blocksFromStart = await connection.getBlocks(5, {
+        minContextSlot: 123n,
+      });
+      const blocksWithEnd = await connection.getBlocks(5, 8, {
+        commitment: 'confirmed',
+        minContextSlot: 123,
+      });
+
+      expect(blocksFromStart).to.deep.equal([5n, 6n, 7n]);
+      expect(blocksWithEnd).to.deep.equal([5n, 6n, 7n, 8n]);
+    });
+
+    it('get blocks with limit forwards minContextSlot', async () => {
+      await mockRpcResponse({
+        method: 'getBlocksWithLimit',
+        params: [5, 3, {commitment: 'confirmed', minContextSlot: 123}],
+        value: [5, 6, 7],
+      });
+
+      const blocks = await connection.getBlocksWithLimit(5, 3, {
+        minContextSlot: 123n,
+      });
+
+      expect(blocks).to.deep.equal([5n, 6n, 7n]);
+    });
+  }
+
   it('get block commitment', async () => {
     if (mockServer) {
       await mockRpcResponse({
@@ -10350,6 +10415,23 @@ describe('Connection', function () {
       expect(minimumStakeDelegation.value > 0n).to.eq(true);
     }
   });
+
+  if (mockServer) {
+    it('getStakeMinimumDelegation forwards minContextSlot', async () => {
+      await mockRpcResponse({
+        method: 'getStakeMinimumDelegation',
+        params: [{commitment: 'confirmed', minContextSlot: 123}],
+        value: 1_000_000_000,
+        withContext: true,
+      });
+
+      const minimumStakeDelegation = await connection.getStakeMinimumDelegation(
+        {minContextSlot: 123n},
+      );
+
+      expect(minimumStakeDelegation.value).to.eq(1_000_000_000n);
+    });
+  }
 
   it('request airdrop', async () => {
     const account = await Keypair.generate();
