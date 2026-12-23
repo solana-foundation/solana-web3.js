@@ -14,4 +14,4 @@ concurrency:
 
 jobs:
   dedupe:
-    uses: solana-foundation/github-workflows/.github/workflows/dependabot-dedupe.yml@1f7323eeafed603adda4a2ba05bd5fa468682429 # main
+    uses: solana-foundation/github-workflows/.github/workflows/dependabot-dedupe.yml@408009077216da5d5826972614ae91c300da37ea # main
