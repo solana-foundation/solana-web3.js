@@ -64,7 +64,7 @@ export interface SignOffchainMessageV2Output {
   readonly signatureType: SolanaSignatureScheme;
 }
 
-/** A sign-in over a version 2 offchain message, which takes a wallet with `solana:signIn` `2.0.0`. */
+/** A sign-in over a version 2 offchain message, which takes a wallet with `solana:signIn` `2.x`. */
 export type SignInV2Input = Omit<SolanaSignInInput, 'useOffchainMessage'> & {
   readonly useOffchainMessage: {readonly messageVersion: 2};
 };

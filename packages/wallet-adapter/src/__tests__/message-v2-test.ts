@@ -700,15 +700,7 @@ describe('signIn() with solana:signIn 2.0.0', () => {
 
   it('rejects as superseded when disconnected while the wallet signs', async () => {
     const wallet = await messageWallet();
-    const feature = wallet.features['solana:signIn']!;
-    const {signIn} = feature;
-    let release = () => {};
-    vi.spyOn(feature, 'signIn').mockImplementationOnce(
-      async (...inputs: any[]) => {
-        await new Promise<void>(resolve => (release = resolve));
-        return await signIn(...inputs);
-      },
-    );
+    const release = holdSignIn(wallet);
     const connect = vi.spyOn(wallet.features['standard:connect']!, 'connect');
     const {onError, owner} = await selected(wallet);
     const pending = owner.getSnapshot().signIn!({
@@ -721,6 +713,131 @@ describe('signIn() with solana:signIn 2.0.0', () => {
     expect(connect).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
     expect(owner.getSnapshot().connected).toBe(false);
+  });
+
+  it('reports nothing for a superseded sign-in of a wallet that has no accounts left', async () => {
+    const wallet = await messageWallet();
+    const release = holdSignIn(wallet);
+    const {onError, owner} = await selected(wallet);
+    const pending = owner.getSnapshot().signIn!({
+      ...input,
+      useOffchainMessage: {messageVersion: 2},
+    });
+    await owner.disconnect();
+    vi.spyOn(wallet, 'accounts', 'get').mockReturnValue([]);
+    release();
+    await expect(pending).rejects.toMatchObject({name: 'AbortError'});
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'another account',
+      (accounts: MessageWallet['accounts']) => accounts.slice(1),
+    ],
+    ['no account', () => []],
+  ])(
+    'rejects when the wallet changes to %s while the account is selected',
+    async (_, remaining) => {
+      const wallet = await messageWallet();
+      const events = wallet.features['standard:events']!;
+      const {on} = events;
+      let emitChange = () => {};
+      // The plugin subscribes when the controller is created.
+      vi.spyOn(events, 'on').mockImplementation((event, listener) => {
+        emitChange = listener as () => void;
+        return on(event, listener);
+      });
+      const {onError, owner} = await selected(wallet);
+      const typed = wallet.features['solana:typedSigner']!;
+      const {getTypedSigner} = typed;
+      let reading = false;
+      vi.spyOn(typed, 'getTypedSigner').mockImplementation(address => {
+        if (reading) {
+          reading = false;
+          const accounts = remaining(wallet.accounts);
+          vi.spyOn(wallet, 'accounts', 'get').mockReturnValue(accounts);
+          emitChange();
+        }
+        return getTypedSigner(address);
+      });
+      let changed = false;
+      owner.subscribe(() => {
+        reading = !changed;
+        changed = true;
+        owner.getSnapshot();
+      });
+      await expect(
+        owner.getSnapshot().signIn!({
+          ...input,
+          useOffchainMessage: {messageVersion: 2},
+        }),
+      ).rejects.toMatchObject({
+        message: "The wallet's sign-in output does not match the request.",
+        name: 'WalletSignInError',
+      });
+      expect(owner.getSnapshot().address).not.toBe(mlDsaSigner.address);
+      expect(onError).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('rejects when the wallet overwrites its key while the output is verified', async () => {
+    const signer = await createMlDsa44Signer(new Uint8Array(32).fill(4));
+    const wallet = await messageWallet('ML-DSA-44', {signers: [signer]});
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    let during: {mockRestore(): void} | undefined;
+    afterSigning(wallet.features['solana:signIn']!, 'signIn', () => {
+      const {publicKey} = wallet.accounts[0]!;
+      during = vi
+        .spyOn(crypto.subtle, 'digest')
+        .mockImplementationOnce(async (...inputs) => {
+          (publicKey as Uint8Array).fill(7);
+          return await digest(...inputs);
+        });
+    });
+    const {owner} = await selected(wallet);
+    await expect(
+      owner.getSnapshot().signIn!({
+        ...input,
+        useOffchainMessage: {messageVersion: 2},
+      }),
+    ).rejects.toMatchObject({
+      message: "The wallet's sign-in output does not match the request.",
+      name: 'WalletSignInError',
+    });
+    during!.mockRestore();
+  });
+
+  it('keeps the wallet of a restored session selected after it signs in with another account', async () => {
+    const wallet = await messageWallet('Ed25519');
+    const {accounts} = await wallet.features['standard:connect']!.connect();
+    // The wallet exposes the second account only once it signs in with it, without a `change` event.
+    const exposed = vi
+      .spyOn(wallet, 'accounts', 'get')
+      .mockReturnValue(accounts.slice(0, 1));
+    afterSigning(wallet.features['solana:signIn']!, 'signIn', () =>
+      exposed.mockRestore(),
+    );
+    const owner = testController(wallet, {
+      storage: {
+        getItem: () => `${wallet.name}:${edSigner.address}`,
+        removeItem: () => {},
+        setItem: () => {},
+      },
+    });
+    await vi.waitFor(() => expect(owner.getSnapshot().connected).toBe(true));
+    await owner.getSnapshot().signIn!({
+      ...input,
+      address: mlDsaSigner.address,
+      useOffchainMessage: {messageVersion: 2},
+    });
+    expect(owner.getSnapshot()).toMatchObject({
+      address: mlDsaSigner.address,
+      selectedWallet: {adapter: {name: wallet.name}},
+      signIn: expect.any(Function),
+      supportsSignInWithOffchainMessageVersion2: true,
+    });
+    await expect(owner.connect()).resolves.toBeUndefined();
   });
 
   it('rejects as superseded by a newer connect', async () => {

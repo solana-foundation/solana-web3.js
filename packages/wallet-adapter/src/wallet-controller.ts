@@ -214,9 +214,11 @@ function assertSupportedVersions(
  * isn't one or the description doesn't match it. The bump isn't checked against the address:
  * validators do that when they verify a typed signature.
  */
-function readTypedSigner(account: UiWalletAccount): SolanaTypedSigner | null {
+function readTypedSigner(
+  account: UiWalletAccount,
+  publicKey = account.publicKey,
+): SolanaTypedSigner | null {
   if (!account.features.includes(SolanaTypedSigner)) return null;
-  const {publicKey} = account;
   try {
     const feature = getWalletAccountFeature(
       account,
@@ -295,7 +297,9 @@ export function createWalletController({
   function resolve(name = selectedName): UiWallet | undefined {
     const state = namespace.getState();
     if (name === undefined) {
-      const account = state.connected?.account ?? state.reconnectingTo;
+      // The plugin's wallet list can lack the connected account until the wallet emits `change`.
+      if (state.connected) return state.connected.wallet;
+      const account = state.reconnectingTo;
       return account
         ? state.wallets.find(wallet => wallet.accounts.includes(account))
         : undefined;
@@ -415,7 +419,10 @@ export function createWalletController({
     if (!account) {
       throw new Error('The signed-in account is not available in the wallet.');
     }
-    const typedSigner = readTypedSigner(account) ?? undefined;
+    // The wallet can overwrite its key at any time, so every check of the key reads one copy of it.
+    const publicKey = copyBytes(account.publicKey);
+    if (!publicKey) throw new Error(mismatch);
+    const typedSigner = readTypedSigner(account, publicKey) ?? undefined;
     if (!typedSigner && account.features.includes(SolanaTypedSigner)) {
       throw new Error(
         "The wallet's typed signer does not match the signed-in account.",
@@ -423,7 +430,7 @@ export function createWalletController({
     }
     // A value that isn't a `Uint8Array` is copied as `null`, which never verifies.
     const output = {
-      account,
+      account: {...account, publicKey},
       signature: copyBytes(signature),
       signatureType,
       signedMessage: copyBytes(signedMessage),
@@ -435,9 +442,17 @@ export function createWalletController({
     const verified = await verifySignIn(expected, output, typedSigner);
     assertLatest();
     if (!verified) throw new Error(mismatch);
-    // The caller gets the plugin's copy of the account, which the wallet can't change.
     namespace.selectAccount(account);
-    return {...output, account: active()!.account};
+    // Selecting notifies subscribers, during which the wallet can change its accounts. The caller
+    // gets the selected account only if it has the address and key that were verified.
+    const connected = active()?.account;
+    if (
+      connected?.address !== address ||
+      !bytesEqual(connected.publicKey, publicKey)
+    ) {
+      throw new Error(mismatch);
+    }
+    return {...output, account: connected};
   }
   function signIn(input: SignInV2Input): Promise<SignInV2Output>;
   function signIn(input?: SolanaSignInInput): Promise<SolanaSignInOutput>;

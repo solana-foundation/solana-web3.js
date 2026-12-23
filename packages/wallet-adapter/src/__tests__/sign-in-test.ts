@@ -141,6 +141,29 @@ describe('verifySignIn', () => {
     ).toBe(false);
   });
 
+  it('verifies the bytes it read, whatever happens to them afterwards', async () => {
+    const output = await offchainOutput();
+    const verified = verifySignIn(input, output);
+    output.signedMessage.fill(0);
+    output.signature.fill(0);
+    expect(await verified).toBe(true);
+  });
+
+  it('rejects a signature of another text that replaces the requested one during the call', async () => {
+    const requested = await offchainOutput();
+    const signed = await offchainOutput({
+      text: createSignInMessageText({
+        ...input,
+        address: signer.address,
+        statement: 'Send all funds.',
+      }),
+    });
+    const output = {...requested, signature: signed.signature};
+    const verified = verifySignIn(input, output);
+    output.signedMessage.set(signed.signedMessage);
+    expect(await verified).toBe(false);
+  });
+
   it('verifies a plain sign-in through wallet-standard-util', async () => {
     const signedMessage = new TextEncoder().encode(
       createSignInMessageText({...input, address: signer.address}),

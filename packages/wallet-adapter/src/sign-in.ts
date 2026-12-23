@@ -73,6 +73,10 @@ export async function verifySignIn(
       );
     }
     if (version !== 1) return false;
+    // Copies, so the bytes that are checked are the bytes that are verified.
+    const signed = copyBytes(output.signedMessage);
+    const signature = copyBytes(output.signature);
+    if (!signed || !signature) return false;
     const address = output.account.address as Address;
     if (input.address && input.address !== address) return false;
     if (
@@ -80,7 +84,7 @@ export async function verifySignIn(
     ) {
       return false;
     }
-    const content = output.signedMessage as unknown as OffchainMessageBytes;
+    const content = signed as unknown as OffchainMessageBytes;
     const message = getOffchainMessageV1Decoder().decode(content);
     // Kit's UTF-8 decoder drops null bytes, so only the canonical encoding proves what was signed.
     if (!bytesEqual(getOffchainMessageV1Encoder().encode(message), content)) {
@@ -101,7 +105,7 @@ export async function verifySignIn(
     });
     await verifyOffchainMessageEnvelope({
       content,
-      signatures: {[address]: signatureBytes(output.signature)},
+      signatures: {[address]: signatureBytes(signature)},
     });
     return true;
   } catch {
