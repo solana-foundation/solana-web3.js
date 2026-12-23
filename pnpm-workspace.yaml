@@ -15,13 +15,13 @@ catalog:
   '@solana-program/stake': 0.9.0
   '@solana-program/system': ^0.16.0
   '@solana-program/token': ^0.18.0
-  '@solana/assertions': 8.7.0-experimental-20261218140548
-  '@solana/fast-stable-stringify': 8.7.0-experimental-20261218140548
-  '@solana/kit': 8.7.0-experimental-20261218140548
-  '@solana/rpc-spec-types': 8.7.0-experimental-20261218140548
-  '@solana/rpc-subscriptions-api': 8.7.0-experimental-20261218140548
-  '@solana/rpc-types': 8.7.0-experimental-20261218140548
-  '@solana/signers': 8.7.0-experimental-20261218140548
+  '@solana/assertions': 8.7.0-experimental-20261222145545
+  '@solana/fast-stable-stringify': 8.7.0-experimental-20261222145545
+  '@solana/kit': 8.7.0-experimental-20261222145545
+  '@solana/rpc-spec-types': 8.7.0-experimental-20261222145545
+  '@solana/rpc-subscriptions-api': 8.7.0-experimental-20261222145545
+  '@solana/rpc-types': 8.7.0-experimental-20261222145545
+  '@solana/signers': 8.7.0-experimental-20261222145545
   '@solana/surfpool': ^1.10.0
   '@solana/wallet-standard-features': ^1.5.0
   '@solana/wallet-standard-util': ^1.2.0
@@ -37,8 +37,8 @@ catalog:
 
 overrides:
   '@anchor-lang/core>@solana/kit': 'catalog:'
-  '@solana/kit-plugin-wallet>@solana/wallet-account-signer': 8.7.0-experimental-20261218140548
-  '@solana/wallet-standard-util>@solana/addresses': 8.7.0-experimental-20261218140548
+  '@solana/kit-plugin-wallet>@solana/wallet-account-signer': 8.7.0-experimental-20261222145545
+  '@solana/wallet-standard-util>@solana/addresses': 8.7.0-experimental-20261222145545
   terser: ^5.51.4
   toml: ^5.0.1
 
