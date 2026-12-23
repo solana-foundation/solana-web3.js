@@ -961,7 +961,7 @@ export function mapTypedEncodedBlockTransaction(
   transactionResponse: Omit<TypedFullBlockTransactionSource, 'transaction'> &
     Readonly<{transaction: Base64TransactionResponse['transaction']}>,
 ): Base64BlockResponse['transactions'][number] {
-  const version = normalizeTransactionVersion(
+  const version = normalizeWireTransactionVersion(
     'version' in transactionResponse ? transactionResponse.version : undefined,
   );
 
@@ -1151,10 +1151,26 @@ export function normalizeTransactionVersion(
   const numericVersion =
     typeof version === 'bigint' ? Number(version) : version;
   assert(
+    numericVersion !== 2,
+    "Unsupported transaction version: 2. A version 2 transaction can only be read as wire bytes: request the 'base64' encoding, with 'full' transaction details for a block",
+  );
+  assert(
     numericVersion === 0 || numericVersion === 1,
     `Unsupported transaction version: ${String(version)}`,
   );
   return numericVersion;
+}
+
+/**
+ * {@link normalizeTransactionVersion} for a response that carries the encoded
+ * wire transaction, the only shape in which version 2 is accepted.
+ */
+export function normalizeWireTransactionVersion(
+  version: TransactionVersion | bigint | undefined,
+): TransactionVersion | undefined {
+  return version === 2 || version === 2n
+    ? 2
+    : normalizeTransactionVersion(version);
 }
 
 export function mapTypedTransactionResponse(
@@ -1187,7 +1203,7 @@ export function mapTypedEncodedTransactionResponse(
   response: Omit<TypedTransactionSource, 'transaction'> &
     Readonly<{transaction: Base64TransactionResponse['transaction']}>,
 ): Base64TransactionResponse {
-  const version = normalizeTransactionVersion(
+  const version = normalizeWireTransactionVersion(
     'version' in response ? response.version : undefined,
   );
 

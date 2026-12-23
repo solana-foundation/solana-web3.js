@@ -25,7 +25,11 @@ import type {
 import type {TransactionVersion} from '../transaction';
 import assert from '../utils/assert';
 import {coerceNumericToBigInt} from '../utils/bigint';
-import {mapBlockBase, normalizeTransactionVersion} from './response';
+import {
+  mapBlockBase,
+  normalizeWireTransactionVersion,
+  normalizeTransactionVersion,
+} from './response';
 import type {
   BlockNotificationBlock,
   BlockSubscriptionConfig,
@@ -329,6 +333,7 @@ function mapBlockNotificationTransactions<
     meta: TTransactionResponse['meta'],
     expectation: string,
   ) => TMappedMeta,
+  normalizeVersion = normalizeTransactionVersion,
 ): Array<
   Omit<TTransactionResponse, 'version'> & {
     meta: TMappedMeta;
@@ -337,7 +342,7 @@ function mapBlockNotificationTransactions<
 > {
   return transactions.map((transactionResponse, index) => {
     const {version: rawVersion, ...transaction} = transactionResponse;
-    const version = normalizeTransactionVersion(rawVersion);
+    const version = normalizeVersion(rawVersion);
 
     return {
       ...transaction,
@@ -395,6 +400,7 @@ function mapBlockNotificationWithTransactionKind(
           blockSource.transactions,
           'base58',
           mapBlockNotificationTransactionMeta,
+          normalizeWireTransactionVersion,
         ),
       } as BlockSubscriptionBase58BlockResponse;
     case 'base64':
@@ -409,6 +415,7 @@ function mapBlockNotificationWithTransactionKind(
           blockSource.transactions,
           'base64',
           mapBlockNotificationTransactionMeta,
+          normalizeWireTransactionVersion,
         ),
       } as BlockSubscriptionBase64BlockResponse;
     case 'json':

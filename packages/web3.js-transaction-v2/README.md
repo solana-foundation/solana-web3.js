@@ -189,7 +189,25 @@ const transactionId = await sendAndConfirmRawTransaction(
 );
 ```
 
-A string that is neither a base58 signature nor 64 lowercase hex characters gets the same error as a malformed signature. `Connection` cannot read a v2 transaction back: given the ID and a `maxSupportedTransactionVersion` of 2 or more, `connection.getTransaction` and its variants throw `Unsupported transaction version: 2` in every encoding, and `VersionedTransaction.deserialize` rejects the v2 wire format.
+A string that is neither a base58 signature nor 64 lowercase hex characters gets the same error as a malformed signature.
+
+`Connection` reads a v2 transaction back only as wire bytes, which `TransactionV2.from` parses. Request the `base64` encoding with a `maxSupportedTransactionVersion` of 2 or more:
+
+```ts
+const response = await connection.getTransaction(transactionId, {
+  encoding: 'base64',
+  maxSupportedTransactionVersion: 2,
+});
+if (response !== null) {
+  // response.version === 2
+  const [base64] = response.transaction;
+  const transaction = await TransactionV2.from(Buffer.from(base64, 'base64'));
+  // transaction.id === transactionId
+  await transaction.verifySignatures();
+}
+```
+
+`connection.getTransaction`, `getTransactions`, `getBlock` with full transaction details, and `connection.onBlock` notifications with full transaction details carry a v2 transaction that way, with `version: 2` and a `transaction` of `[base64, 'base64']`. `onBlock` notifications carry it with the `base58` encoding too, as `[base58, 'base58']`. In every other shape, which is the `json` and `jsonParsed` encodings and blocks with `transactionDetails: 'accounts'`, a v2 transaction makes the request throw `Unsupported transaction version: 2. A version 2 transaction can only be read as wire bytes: request the 'base64' encoding, with 'full' transaction details for a block`, and makes `onBlock` log that error and skip the block's notification. How those shapes write a typed signature is unsettled: one build of the reference RPC writes a base58 string of the whole typed signature and a later one an object that names its scheme. Blocks with `transactionDetails: 'signatures'` or `'none'` carry no versions and are returned as before. `VersionedTransaction.deserialize` rejects the v2 wire format.
 
 ### Bump
 
