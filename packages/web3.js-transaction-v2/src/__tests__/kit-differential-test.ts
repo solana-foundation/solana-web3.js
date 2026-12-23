@@ -170,7 +170,7 @@ function unsignedMixed() {
       }),
       memo(ed25519Cosigner.publicKey),
     )
-    .setConfig({computeUnitLimit: 300_000});
+    .setComputeUnitLimit(300_000);
 }
 
 describe('Kit differential', () => {

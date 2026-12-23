@@ -36,23 +36,27 @@ const {blockhash} = await connection.getLatestBlockhash();
 const transaction = new TransactionV2({
   feePayer: payer.signerAddress,
   recentBlockhash: blockhash,
-})
-  .add(
-    SystemProgram.transfer({
-      fromPubkey: payer.signerAddress,
-      toPubkey: recipient,
-      lamports: 1_000_000,
-    }),
-  )
-  .setConfig({computeUnitLimit: 10_000, loadedAccountsDataSizeLimit: 1_000_000});
+}).add(
+  SystemProgram.transfer({
+    fromPubkey: payer.signerAddress,
+    toPubkey: recipient,
+    lamports: 1_000_000,
+  }),
+);
 
+await transaction.estimateAndSetResourceLimits(connection);
+transaction.setPriorityFeeLamports(5_000n);
 await transaction.sign(payer);
 const transactionId = await connection.sendRawTransaction(
   transaction.serialize(),
 );
 ```
 
-`MlDsa44Keypair.generate()` creates a keypair from a random seed, which `keypair.seed` returns for `MlDsa44Keypair.fromSeed` to restore. `setConfig` follows v1 rules: leaving `computeUnitLimit` or `loadedAccountsDataSizeLimit` unset budgets zero compute units or zero bytes of loaded account data. The reference validator charges 5,000 lamports per signature, whatever its scheme.
+`MlDsa44Keypair.generate()` creates a keypair from a random seed, which `keypair.seed` returns for `MlDsa44Keypair.fromSeed` to restore. The message config holds four values, each set by its own method that changes only that value and unsets it when given `undefined`: `setComputeUnitLimit`, `setLoadedAccountsDataSizeLimit`, `setPriorityFeeLamports` and `setHeapSize`. They follow v1 rules: leaving the compute unit limit or the loaded accounts data size limit unset budgets zero compute units or zero bytes of loaded account data. Each throws, leaving the transaction unchanged, for a value the message cannot carry as written: Kit's rules for `setComputeUnitLimit` (an integer up to 1,400,000) and `setHeapSize` (a multiple of 1,024 from 32 KiB to 256 KiB), a `setLoadedAccountsDataSizeLimit` value that is not a u32 integer, or a `setPriorityFeeLamports` value that is not a u64 bigint. The reference validator charges 5,000 lamports per signature, whatever its scheme.
+
+`estimateAndSetResourceLimits` simulates the transaction with Kit's resource limit estimator and sets `computeUnitLimit` and `loadedAccountsDataSizeLimit` from the compute units and loaded account data it used. The compute unit limit gets headroom for the difference between simulation and execution: the greater of 300 compute units and a margin that falls linearly from 10% to 2% at 500,000 compute units and above, as `@solana/kit-plugin-rpc` applies by default. The limit is capped at 1,400,000. Pass `getComputeUnitLimitFromEstimate` to choose another, such as `units => units` for none. The loaded accounts data size limit gets no headroom, so a transaction that loads accounts whose size changes may need a larger limit from `setLoadedAccountsDataSizeLimit`. A limit that is unset or 0, the provisory value, is replaced, as is a compute unit limit of 1,400,000; any other value is kept, and the other config values are untouched. Calling `setComputeUnitLimit(0)` and `setLoadedAccountsDataSizeLimit(0)` while building reserves the config bytes, so size checks are accurate before estimating. The simulation skips signature verification and, unless the first instruction advances a durable nonce, replaces the blockhash, so it needs no signatures, but a change to the config discards every signature: estimate and set the priority fee before signing. It takes any Kit client with an `rpc`, which a `Connection` is, and the RPC must support v2 transactions.
+
+Compute Budget program instructions do nothing in a v1 or v2 transaction. Agave derives the compute budget and priority fee only from the message config (`VersionedTransactionConfiguration::V1` in `runtime-transaction/src/transaction_meta.rs`), so `ComputeBudgetProgram.setComputeUnitLimit` and `setComputeUnitPrice` instructions are ignored, cost bytes and compute, and pay no priority fee. Use `TransactionV2`'s `setComputeUnitLimit` and `setPriorityFeeLamports` instead. `setPriorityFeeLamports` takes a total fee in lamports, unlike `ComputeBudgetProgram.setComputeUnitPrice`, which is a price in micro-lamports per compute unit.
 
 `serialize()` requires a signature from every required signer unless given `{requireAllSignatures: false}` (see [Reading and co-signing](#reading-and-co-signing)), and does not verify them; call `verifySignatures()` first to check every signature against the message.
 
@@ -75,7 +79,8 @@ const transaction = new TransactionV2({
       lamports: 1_000_000,
     }),
   )
-  .setConfig({computeUnitLimit: 10_000, loadedAccountsDataSizeLimit: 1_000_000});
+  .setComputeUnitLimit(10_000)
+  .setLoadedAccountsDataSizeLimit(1_000_000);
 
 await transaction.sign(payer, owner);
 ```
