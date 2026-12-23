@@ -42,6 +42,9 @@ overrides:
   terser: ^5.51.4
   toml: ^5.0.1
 
+patchedDependencies:
+  '@solana/kit-plugin-wallet@0.23.0': patches/@solana__kit-plugin-wallet@0.23.0.patch
+
 auditConfig:
   ignoreGhsas:
     - GHSA-c859-jr93-m5j4

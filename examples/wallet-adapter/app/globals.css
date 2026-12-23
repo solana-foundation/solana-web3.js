@@ -124,15 +124,15 @@ td .wallet-adapter-button {
 .action {
   width: 100%;
   justify-content: center;
-  height: 40px;
-  padding: 0 1rem;
+  height: auto;
+  min-height: 40px;
+  padding: 0.125rem 1rem;
   font-size: 0.875rem;
+  line-height: 1.25;
+  text-align: center;
   border-radius: 0.5rem;
   background: var(--fg);
   color: var(--card);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .action:not([disabled]):hover {
@@ -228,7 +228,7 @@ td select {
 }
 
 main.wide {
-  max-width: 64rem;
+  max-width: 76rem;
 }
 
 .scroll {

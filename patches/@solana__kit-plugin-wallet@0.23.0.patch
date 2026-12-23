@@ -1,0 +1,98 @@
+diff --git a/dist/index.browser.cjs b/dist/index.browser.cjs
+index 1af190af9c8c0d87b3a3d1dac1039403a13d9fe0..f3f488d0eed273f1dae156bc221a460d5754f7c8 100644
+--- a/dist/index.browser.cjs
++++ b/dist/index.browser.cjs
+@@ -39,12 +39,13 @@ function hardenUiWalletAccount(account, wallet) {
+   if (cached !== void 0) return cached;
+   const { address, icon, label } = account;
+   const publicKey = copyBytes(account.publicKey);
++  const features = Object.freeze([...account.features]);
+   let hardened = null;
+-  if (publicKey && addressMatchesPublicKey(address, publicKey)) {
++  if (publicKey && (addressMatchesPublicKey(address, publicKey) || typedSignerMatches(wallet, features, address, publicKey))) {
+     hardened = Object.freeze({
+       address,
+       chains: Object.freeze([...account.chains]),
+-      features: Object.freeze([...account.features]),
++      features,
+       // Optional: like the registry, omit the keys when the wallet doesn't
+       // provide them, so the copy has the same shape as the handle.
+       ...isImageDataUri(icon) && { icon },
+@@ -67,6 +68,24 @@ function addressMatchesPublicKey(address, publicKey) {
+   if (publicKey.length !== 32) return false;
+   return kit.getAddressDecoder().decode(publicKey) === address;
+ }
++// True if the wallet describes the account, through `solana:typedSigner`, as an
++// ML-DSA-44 signer with exactly this address and public key. The address of
++// such an account is derived from its public key instead of encoding it, so it
++// has to be a valid Solana address that is off the Ed25519 curve, and the public
++// key has to be 1,312 bytes, the length of an ML-DSA-44 public key. The
++// derivation itself is not verified here, because it needs an asynchronous
++// hash. Validators verify it when they check a typed signature. An account of
++// any other scheme is not covered: it has to satisfy `addressMatchesPublicKey`.
++function typedSignerMatches(wallet, features, address, publicKey) {
++  if (!features.includes("solana:typedSigner")) return false;
++  if (typeof address !== "string" || !kit.isAddress(address) || !kit.isOffCurveAddress(address) || publicKey.length !== 1312) return false;
++  try {
++    const typedSigner = wallet.features["solana:typedSigner"].getTypedSigner(address);
++    return typedSigner.signatureScheme === "ml-dsa-44" && typedSigner.address === address && publicKeyMatches(typedSigner.publicKey, publicKey);
++  } catch {
++    return false;
++  }
++}
+ function copyBytes(bytes) {
+   if (!(bytes instanceof Uint8Array || ArrayBuffer.isView(bytes) && bytes.constructor.name === "Uint8Array")) {
+     return null;
+diff --git a/dist/index.browser.mjs b/dist/index.browser.mjs
+index af8632f3f71fe335d5e04aa1f040db72e625b263..a0fecbd3b2133c6e41864f6a3abce46ce9152750 100644
+--- a/dist/index.browser.mjs
++++ b/dist/index.browser.mjs
+@@ -1,6 +1,6 @@
+ import { SolanaSignIn, SolanaSignOffchainMessage, SolanaSignMessage, SolanaSignAndSendTransaction, SolanaSignTransaction } from '@solana/wallet-standard-features';
+ import { getWalletFeature, getWalletAccountFeature } from '@wallet-standard/ui-features';
+-import { withCleanup, extendClient, SolanaError, SOLANA_ERROR__WALLET__NO_SIGNER_CONNECTED, SOLANA_ERROR__WALLET__SIGNER_NOT_AVAILABLE, SOLANA_ERROR__WALLET__NOT_CONNECTED, SOLANA_ERROR__OFFCHAIN_MESSAGE__ADDRESSES_CANNOT_SIGN_OFFCHAIN_MESSAGE, compileOffchainMessageV1Envelope, getAddressEncoder, SOLANA_ERROR__WALLET__INVALID_NUMBER_OF_OUTPUTS, bytesEqual, getOffchainMessageDecoder, SOLANA_ERROR__OFFCHAIN_MESSAGE__UNEXPECTED_VERSION, assertOffchainMessageV1Equal, SOLANA_ERROR__OFFCHAIN_MESSAGE__CONTENT_DOES_NOT_MATCH_EXPECTED, getPublicKeyFromAddress, isSignatureBytes, verifySignature, SOLANA_ERROR__OFFCHAIN_MESSAGE__SIGNATURE_VERIFICATION_FAILURE, SOLANA_ERROR__OFFCHAIN_MESSAGE__VERSION_NUMBER_NOT_SUPPORTED, SOLANA_ERROR__WALLET__FEATURE_VERSION_UNSUPPORTED, SOLANA_ERROR__WALLET__ACCOUNT_NOT_AVAILABLE, SOLANA_ERROR__WALLET__INVALID_SIGN_IN_OUTPUT, verifyOffchainMessageEnvelope, getAddressDecoder } from '@solana/kit';
++import { withCleanup, extendClient, SolanaError, SOLANA_ERROR__WALLET__NO_SIGNER_CONNECTED, SOLANA_ERROR__WALLET__SIGNER_NOT_AVAILABLE, SOLANA_ERROR__WALLET__NOT_CONNECTED, SOLANA_ERROR__OFFCHAIN_MESSAGE__ADDRESSES_CANNOT_SIGN_OFFCHAIN_MESSAGE, compileOffchainMessageV1Envelope, getAddressEncoder, SOLANA_ERROR__WALLET__INVALID_NUMBER_OF_OUTPUTS, bytesEqual, getOffchainMessageDecoder, SOLANA_ERROR__OFFCHAIN_MESSAGE__UNEXPECTED_VERSION, assertOffchainMessageV1Equal, SOLANA_ERROR__OFFCHAIN_MESSAGE__CONTENT_DOES_NOT_MATCH_EXPECTED, getPublicKeyFromAddress, isSignatureBytes, verifySignature, SOLANA_ERROR__OFFCHAIN_MESSAGE__SIGNATURE_VERIFICATION_FAILURE, SOLANA_ERROR__OFFCHAIN_MESSAGE__VERSION_NUMBER_NOT_SUPPORTED, SOLANA_ERROR__WALLET__FEATURE_VERSION_UNSUPPORTED, SOLANA_ERROR__WALLET__ACCOUNT_NOT_AVAILABLE, SOLANA_ERROR__WALLET__INVALID_SIGN_IN_OUTPUT, verifyOffchainMessageEnvelope, getAddressDecoder, isAddress, isOffCurveAddress } from '@solana/kit';
+ import { getWalletForHandle, getWalletAccountForUiWalletAccount, getOrCreateUiWalletForStandardWallet, registerWalletHandle } from '@wallet-standard/ui-registry';
+ import { createSignerFromWalletAccount } from '@solana/wallet-account-signer';
+ import { getWallets } from '@wallet-standard/app';
+@@ -37,12 +37,13 @@ function hardenUiWalletAccount(account, wallet) {
+   if (cached !== void 0) return cached;
+   const { address, icon, label } = account;
+   const publicKey = copyBytes(account.publicKey);
++  const features = Object.freeze([...account.features]);
+   let hardened = null;
+-  if (publicKey && addressMatchesPublicKey(address, publicKey)) {
++  if (publicKey && (addressMatchesPublicKey(address, publicKey) || typedSignerMatches(wallet, features, address, publicKey))) {
+     hardened = Object.freeze({
+       address,
+       chains: Object.freeze([...account.chains]),
+-      features: Object.freeze([...account.features]),
++      features,
+       // Optional: like the registry, omit the keys when the wallet doesn't
+       // provide them, so the copy has the same shape as the handle.
+       ...isImageDataUri(icon) && { icon },
+@@ -65,6 +66,24 @@ function addressMatchesPublicKey(address, publicKey) {
+   if (publicKey.length !== 32) return false;
+   return getAddressDecoder().decode(publicKey) === address;
+ }
++// True if the wallet describes the account, through `solana:typedSigner`, as an
++// ML-DSA-44 signer with exactly this address and public key. The address of
++// such an account is derived from its public key instead of encoding it, so it
++// has to be a valid Solana address that is off the Ed25519 curve, and the public
++// key has to be 1,312 bytes, the length of an ML-DSA-44 public key. The
++// derivation itself is not verified here, because it needs an asynchronous
++// hash. Validators verify it when they check a typed signature. An account of
++// any other scheme is not covered: it has to satisfy `addressMatchesPublicKey`.
++function typedSignerMatches(wallet, features, address, publicKey) {
++  if (!features.includes("solana:typedSigner")) return false;
++  if (typeof address !== "string" || !isAddress(address) || !isOffCurveAddress(address) || publicKey.length !== 1312) return false;
++  try {
++    const typedSigner = wallet.features["solana:typedSigner"].getTypedSigner(address);
++    return typedSigner.signatureScheme === "ml-dsa-44" && typedSigner.address === address && publicKeyMatches(typedSigner.publicKey, publicKey);
++  } catch {
++    return false;
++  }
++}
+ function copyBytes(bytes) {
+   if (!(bytes instanceof Uint8Array || ArrayBuffer.isView(bytes) && bytes.constructor.name === "Uint8Array")) {
+     return null;

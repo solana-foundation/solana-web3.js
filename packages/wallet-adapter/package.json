@@ -71,6 +71,7 @@
     "@solana/surfpool": "catalog:",
     "@solana/test-wallet": "workspace:*",
     "@solana/web3.js": "workspace:*",
+    "@solana/web3.js-transaction-v2": "workspace:*",
     "@testing-library/react": "^16.3.2",
     "@types/node": "catalog:",
     "@types/react": "catalog:",

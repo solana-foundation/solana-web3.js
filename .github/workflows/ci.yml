@@ -215,6 +215,12 @@ jobs:
       - name: Build web3.js
         run: pnpm --filter @solana/web3.js run compile:typedefs && pnpm --filter @solana/web3.js run compile:js
 
+      - name: Build signature-schemes
+        run: pnpm --filter @solana/web3.js-signature-schemes run compile:js
+
+      - name: Build transaction-v2
+        run: pnpm --filter @solana/web3.js-transaction-v2 run compile:js
+
       - name: Enforce Lint (Wallet Adapter)
         run: pnpm --filter @solana/wallet-adapter --filter @solana/test-wallet run test:lint
 
@@ -228,7 +234,7 @@ jobs:
         run: pnpm --filter @solana/wallet-adapter --filter @solana/test-wallet run test:typecheck
 
       - name: Build Test Wallet Init Script
-        run: pnpm --filter @solana/test-wallet run build:bundle
+        run: pnpm --filter @solana/test-wallet run build:bundle && pnpm --filter @solana/test-wallet exec node scripts/init-script.mjs --scheme ml-dsa-44 --out dist/test-wallet-ml-dsa-44.js
 
       - name: Run Unit Tests
         run: pnpm --filter @solana/wallet-adapter --filter @solana/test-wallet run test:unit

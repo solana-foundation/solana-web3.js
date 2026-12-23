@@ -1,5 +1,5 @@
 import {createKeyPairSignerFromBytes, type KeyPairSigner} from '@solana/kit';
-import {createTestWallet} from '@solana/test-wallet';
+import {createMlDsa44Signer, createTestWallet} from '@solana/test-wallet';
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {getWallets} from '@wallet-standard/app';
 import {
@@ -55,7 +55,20 @@ describe('example page on a live surfnet', () => {
       name: 'Legacy-only wallet',
       supportedTransactionVersions: ['legacy'],
     });
-    for (const {wallet} of [fullWallet, legacyOnlyWallet]) {
+    const mlDsaWallet = await createTestWallet({
+      features: [
+        'standard:connect',
+        'standard:disconnect',
+        'standard:events',
+        'solana:signTransaction',
+        'solana:signAndSendTransaction',
+        'solana:typedSigner',
+      ],
+      name: 'ML-DSA-44 wallet',
+      signers: [await createMlDsa44Signer(new Uint8Array(32))],
+      supportedTransactionVersions: [2],
+    });
+    for (const {wallet} of [fullWallet, legacyOnlyWallet, mlDsaWallet]) {
       unregisters.push(getWallets().register(wallet));
     }
   }, 60_000);
@@ -184,11 +197,33 @@ describe('example page on a live surfnet', () => {
       /Sign In \(Offchain\) \(not supported\)/,
       /Send V0 Transaction \(not supported\)/,
       /Send V1 Transaction \(not supported\)/,
+      /Send V2 Transaction \(not supported\)/,
     ]) {
       expect(button(name).disabled).toBe(true);
     }
     expect(button('Sign Transaction').disabled).toBe(false);
     expect(button('Send Legacy Transaction').disabled).toBe(false);
+  });
+
+  it('offers only v2 sending on an ML-DSA-44 wallet', async () => {
+    renderPage();
+    await connectTo('ML-DSA-44 wallet');
+
+    expect(featureRow('Signature Scheme')).toBe('ml-dsa-44');
+    for (const name of [
+      /Sign Message \(not supported\)/,
+      /Sign Offchain Message \(not supported\)/,
+      /Sign In \(not supported\)/,
+      /Sign In \(Offchain\) \(not supported\)/,
+      /Sign Transaction \(not supported\)/,
+      /Send Transaction \(not supported\)/,
+      /Send Legacy Transaction \(not supported\)/,
+      /Send V0 Transaction \(not supported\)/,
+      /Send V1 Transaction \(not supported\)/,
+    ]) {
+      expect(button(name).disabled).toBe(true);
+    }
+    expect(button('Send V2 Transaction').disabled).toBe(false);
   });
 
   function featureRow(name: string): string {
@@ -202,8 +237,8 @@ describe('example page on a live surfnet', () => {
   it('lists installed wallets and their advertised features', async () => {
     render(<WalletFeaturesPage />);
 
-    expect(featureRow('Full wallet')).toBe('✓✓✓✓✓✗✓✓✓✓');
-    expect(featureRow('Legacy-only wallet')).toBe('✓✗✗✓✗✗✗✗✗✗');
+    expect(featureRow('Full wallet')).toBe('✓✓✓✗✓✓✗✓✓✓✓✗');
+    expect(featureRow('Legacy-only wallet')).toBe('✓✗✗✗✓✗✗✗✗✗✗✗');
 
     const {wallet} = await createTestWallet({
       features: ['standard:connect', 'solana:signMessage'],
@@ -215,7 +250,7 @@ describe('example page on a live surfnet', () => {
       unregister = getWallets().register(wallet);
     });
     await screen.findByRole('row', {name: /^Late wallet/});
-    expect(featureRow('Late wallet')).toBe('✗✗✗✗✗✗✓✗✗✗');
+    expect(featureRow('Late wallet')).toBe('✗✗✗✗✗✗✗✓✗✗✗✗');
 
     act(() => unregister());
     expect(screen.queryByRole('row', {name: /^Late wallet/})).toBeNull();

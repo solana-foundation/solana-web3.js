@@ -3,7 +3,6 @@ import {
   generateKeyPairSigner,
   getPublicKeyFromAddress,
   verifySignature,
-  type KeyPairSigner,
 } from '@solana/kit';
 import {Surfnet} from '@solana/surfpool';
 import {createTestWallet} from '@solana/test-wallet';
@@ -49,8 +48,8 @@ beforeAll(() => {
 describe.skipIf(!process.env.TEST_LIVE)('example app on a live surfnet', () => {
   let surfnet: Surfnet;
   let connection: Connection;
-  let fullSigner: KeyPairSigner;
-  let legacyOnlySigner: KeyPairSigner;
+  let fullSigner: {address: string};
+  let legacyOnlySigner: {address: string};
   const unregisters: (() => void)[] = [];
 
   beforeAll(async () => {

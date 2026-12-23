@@ -11,9 +11,12 @@ import {parseArgs} from 'node:util';
 import {getBase58Decoder} from '@solana/kit';
 import {build} from 'esbuild';
 
+import {createMlDsa44Signer} from '../src/ml-dsa-44-signer.ts';
+
 const USAGE = `Usage: init-script [options]
 
   --keypair <path>   Solana CLI keypair JSON (default: a fresh keypair)
+  --scheme <scheme>  ed25519 | ml-dsa-44 (default: ed25519)
   --rpc <url>        RPC used by signAndSendTransaction (default: http://127.0.0.1:8899)
   --chain <chain>    Advertised chain, repeatable (default: every solana: cluster)
   --mode <mode>      auto | manual (default: auto)
@@ -31,6 +34,7 @@ const {values: args} = parseArgs({
     name: {default: 'Test Wallet', type: 'string'},
     out: {type: 'string'},
     rpc: {default: 'http://127.0.0.1:8899', type: 'string'},
+    scheme: {default: 'ed25519', type: 'string'},
   },
 });
 
@@ -45,6 +49,9 @@ function fail(message) {
 
 if (args.mode !== 'auto' && args.mode !== 'manual') {
   fail('--mode must be auto or manual.');
+}
+if (args.scheme !== 'ed25519' && args.scheme !== 'ml-dsa-44') {
+  fail('--scheme must be ed25519 or ml-dsa-44.');
 }
 const badChain = args.chain?.find(chain => !chain.startsWith('solana:'));
 if (badChain) {
@@ -97,6 +104,7 @@ const config = {
   mode: args.mode,
   name: args.name,
   rpcUrl: args.rpc,
+  scheme: args.scheme,
   secretKey,
 };
 
@@ -123,5 +131,9 @@ if (args.out) {
 } else {
   process.stdout.write(script);
 }
-const address = getBase58Decoder().decode(new Uint8Array(secretKey.slice(32)));
+const address =
+  args.scheme === 'ml-dsa-44'
+    ? (await createMlDsa44Signer(new Uint8Array(secretKey.slice(0, 32))))
+        .address
+    : getBase58Decoder().decode(new Uint8Array(secretKey.slice(32)));
 console.error(`test wallet ${address} (${args.mode}) -> ${args.rpc}`);

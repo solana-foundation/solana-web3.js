@@ -24,6 +24,7 @@
   "dependencies": {
     "@solana/kit": "catalog:",
     "@solana/wallet-standard-util": "catalog:",
+    "@solana/web3.js-signature-schemes": "workspace:*",
     "@wallet-standard/errors": "^0.1.2",
     "@wallet-standard/wallet": "^1.1.0"
   },

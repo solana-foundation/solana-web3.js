@@ -92,6 +92,11 @@ overrides:
   terser: ^5.51.4
   toml: ^5.0.1
 
+patchedDependencies:
+  '@solana/kit-plugin-wallet@0.23.0':
+    hash: 81e7ab67a423c18a0e2b4119d737b74f7e17d358d9cc00521d739f83b498732d
+    path: patches/@solana__kit-plugin-wallet@0.23.0.patch
+
 importers:
 
   .:
@@ -177,6 +182,9 @@ importers:
       '@solana/web3.js':
         specifier: workspace:*
         version: link:../../packages/web3.js
+      '@solana/web3.js-transaction-v2':
+        specifier: workspace:*
+        version: link:../../packages/web3.js-transaction-v2
       '@wallet-standard/app':
         specifier: 'catalog:'
         version: 1.1.1
@@ -214,6 +222,9 @@ importers:
       '@solana/wallet-standard-util':
         specifier: 'catalog:'
         version: 1.2.0(typescript@5.9.3)
+      '@solana/web3.js-signature-schemes':
+        specifier: workspace:*
+        version: link:../web3.js-signature-schemes
       '@wallet-standard/errors':
         specifier: ^0.1.2
         version: 0.1.2
@@ -238,7 +249,7 @@ importers:
     dependencies:
       '@solana/kit-plugin-wallet':
         specifier: ^0.23.0
-        version: 0.23.0(@solana/kit@8.7.0-experimental-20261222145545(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))(react@19.3.1)(typescript@5.9.3)
+        version: 0.23.0(patch_hash=81e7ab67a423c18a0e2b4119d737b74f7e17d358d9cc00521d739f83b498732d)(@solana/kit@8.7.0-experimental-20261222145545(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))(react@19.3.1)(typescript@5.9.3)
       '@solana/wallet-standard-features':
         specifier: 'catalog:'
         version: 1.5.0
@@ -264,6 +275,9 @@ importers:
       '@solana/web3.js':
         specifier: workspace:*
         version: link:../web3.js
+      '@solana/web3.js-transaction-v2':
+        specifier: workspace:*
+        version: link:../web3.js-transaction-v2
       '@testing-library/react':
         specifier: ^16.3.2
         version: 16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3647,7 +3661,7 @@ snapshots:
     transitivePeerDependencies:
       - fastestsmallesttextencoderdecoder
 
-  '@solana/kit-plugin-wallet@0.23.0(@solana/kit@8.7.0-experimental-20261222145545(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))(react@19.3.1)(typescript@5.9.3)':
+  '@solana/kit-plugin-wallet@0.23.0(patch_hash=81e7ab67a423c18a0e2b4119d737b74f7e17d358d9cc00521d739f83b498732d)(@solana/kit@8.7.0-experimental-20261222145545(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10))(react@19.3.1)(typescript@5.9.3)':
     dependencies:
       '@solana/kit': 8.7.0-experimental-20261222145545(bufferutil@4.0.8)(typescript@5.9.3)(utf-8-validate@5.0.10)
       '@solana/wallet-account-signer': 8.7.0-experimental-20261222145545(typescript@5.9.3)
