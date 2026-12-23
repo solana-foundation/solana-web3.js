@@ -3,11 +3,7 @@ import {registerWallet} from '@wallet-standard/wallet';
 
 import type {SigningMode} from './approvals.js';
 import {createMlDsa44Signer} from './ml-dsa-44-signer.js';
-import {
-  MESSAGE_FEATURES,
-  TEST_WALLET_FEATURES,
-  createTestWallet,
-} from './wallet.js';
+import {TEST_WALLET_FEATURES, createTestWallet} from './wallet.js';
 
 export interface TestWalletConfig {
   chains: `solana:${string}`[];
@@ -35,9 +31,7 @@ void (async () => {
   const {approvals, wallet} = await createTestWallet({
     ...config,
     features: isMlDsa44
-      ? TEST_WALLET_FEATURES.filter(
-          feature => !MESSAGE_FEATURES.includes(feature),
-        )
+      ? TEST_WALLET_FEATURES.filter(feature => feature !== 'solana:signMessage')
       : TEST_WALLET_FEATURES,
     icon: ICON,
     signers: [signer],

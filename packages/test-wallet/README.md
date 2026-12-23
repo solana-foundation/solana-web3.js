@@ -54,7 +54,7 @@ agent-browser eval 'window.__testWallet.reject(3)'   # dApp sees "The user rejec
 
 ## ML-DSA-44 accounts
 
-With `--scheme ml-dsa-44` the wallet has one ML-DSA-44 account ([SIMD-0759](../web3.js-transaction-v2/README.md)) instead of an Ed25519 one. Its key is derived from the first 32 bytes of the keypair, and the printed address is the typed signer address to fund. The account signs only v2 transactions, so the wallet advertises only version `2` and no message features. It works with an RPC that supports v2 transactions:
+With `--scheme ml-dsa-44` the wallet has one ML-DSA-44 account ([SIMD-0759](../web3.js-transaction-v2/README.md)) instead of an Ed25519 one. Its key is derived from the first 32 bytes of the keypair, and the printed address is the typed signer address to fund. The account signs only v2 transactions, so the wallet advertises only transaction version `2`. It signs in and signs messages with version 2 offchain messages, and has no `solana:signMessage`. The wallet works with an RPC that supports v2 transactions:
 
 ```shell
 just test-wallet-script --scheme ml-dsa-44 --rpc <v2 cluster RPC URL> --out wallet.js
@@ -68,8 +68,14 @@ The Wallet Standard has no ML-DSA-44 support, so the wallet follows a [draft](ht
 - `solana:typedSigner` describes connected accounts: `getTypedSigner(address)` returns the signature scheme, address and public key, and the bump of an ML-DSA-44 account.
 - `solana:signTransaction` and `solana:signAndSendTransaction` have version `2.0.0` when they support v2 transactions.
 - The `signature` that `solana:signAndSendTransaction` returns for a v2 transaction is the 32-byte transaction ID followed by 32 bytes of `0xff`.
+- A wallet with an ML-DSA-44 signer has version `2.0.0` of `solana:signIn` and of `solana:signOffchainMessage`, which signs offchain message versions `1` and `2`. A wallet with only Ed25519 signers has versions `1.1.0` and `1.0.0`, signs only version `1` offchain messages and also signs in without one.
+- An ML-DSA-44 account lists `solana:signIn` and `solana:signOffchainMessage` when the wallet has them, but never `solana:signMessage`. It signs only version 2 offchain messages, with its address as the ML-DSA-44 context string.
+- The outputs of the `2.0.0` message features have a `signatureType`, and their `signature` is the signature alone: 64 bytes for Ed25519, 2,420 bytes for ML-DSA-44.
+- Version `2.0.0` of `solana:signIn` requires `useOffchainMessage` with `messageVersion` `1` or `2`, and signs an offchain message whose only signer is the account. Without an `address`, it picks the first account that can sign that version.
+- For a version 2 offchain message, `requiredSigners` has 1 to 255 distinct 32-byte addresses, the account's among them, and `message` is non-empty text without unpaired surrogates.
+- Version `2.0.0` of `solana:signOffchainMessage` rejects a message whose first line is that of a sign-in message for a domain other than the page's host.
 
-Not implemented: signing messages, signing in and signing offchain messages with an ML-DSA-44 account, which all reject, and the rules the draft adds for `solana:signMessage`, `solana:signIn` and `solana:signOffchainMessage`.
+Not implemented: the draft's rules for which inputs `solana:signMessage` must reject, and rejecting a `solana:signIn` input whose `domain` isn't the app's.
 
 ## Tests
 
@@ -84,7 +90,7 @@ const {approvals, signers, wallet} = await createTestWallet({
 });
 ```
 
-`signers` takes Ed25519 and ML-DSA-44 signers in any mix. `createMlDsa44Signer` derives an ML-DSA-44 signer from a 32-byte seed, and needs `solana:typedSigner` among the features and `2` among the supported transaction versions:
+`signers` takes Ed25519 and ML-DSA-44 signers in any mix. `createMlDsa44Signer` derives an ML-DSA-44 signer from a 32-byte seed, and needs `solana:typedSigner` among the features and `2` among the supported transaction versions. A wallet with `solana:signIn` or `solana:signOffchainMessage` takes only ML-DSA-44 signers from `createMlDsa44Signer`:
 
 ```ts
 import {createMlDsa44Signer, createTestWallet} from '@solana/test-wallet';

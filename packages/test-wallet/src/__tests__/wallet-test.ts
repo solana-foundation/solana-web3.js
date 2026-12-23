@@ -1,10 +1,13 @@
 import {
+  ML_DSA_44_SIGNATURE_SCHEME,
   AccountRole,
   address,
   appendTransactionMessageInstruction,
   compileTransaction,
   compressTransactionMessageUsingAddressLookupTables,
+  createKeyPairSignerFromPrivateKeyBytes,
   createTransactionMessage,
+  createTypedSigner,
   generateKeyPairSigner,
   getAddressEncoder,
   getOffchainMessageV1Decoder,
@@ -102,6 +105,10 @@ async function mixedWallet() {
   });
   await wallet.features['standard:connect']!.connect();
   return {ed25519Signer, mlDsaSigner, wallet};
+}
+
+function addressBytes(value: Address) {
+  return new Uint8Array(getAddressEncoder().encode(value));
 }
 
 async function manualWallet() {
@@ -295,6 +302,25 @@ describe('createTestWallet with an ML-DSA-44 signer', () => {
     ).rejects.toThrow('supportedTransactionVersions');
   });
 
+  it.each(['solana:signIn', 'solana:signOffchainMessage'] as const)(
+    'requires a signer that signs bytes for %s',
+    async feature => {
+      const {publicKey} = await createMlDsa44Signer(SEED);
+      const signer = await createTypedSigner({
+        publicKey,
+        scheme: ML_DSA_44_SIGNATURE_SCHEME,
+        sign: () => new Uint8Array(2420),
+      });
+      await expect(
+        createTestWallet({
+          features: [feature, 'solana:typedSigner'],
+          signers: [signer],
+          supportedTransactionVersions: [2],
+        }),
+      ).rejects.toThrow('createMlDsa44Signer');
+    },
+  );
+
   it('lists the features that each account supports', async () => {
     const {ed25519Signer, mlDsaSigner, wallet} = await mixedWallet();
     expect(wallet.accounts).toMatchObject([
@@ -303,6 +329,8 @@ describe('createTestWallet with an ML-DSA-44 signer', () => {
         features: [
           'solana:signTransaction',
           'solana:signAndSendTransaction',
+          'solana:signIn',
+          'solana:signOffchainMessage',
           'solana:typedSigner',
         ],
         publicKey: mlDsaSigner.publicKey,
@@ -532,10 +560,27 @@ describe('createTestWallet with an ML-DSA-44 signer', () => {
     }
   });
 
-  it('rejects messages for the ML-DSA-44 account', async () => {
+  it('versions the message features by the schemes of its accounts', async () => {
+    const {wallet} = await mixedWallet();
+    const {wallet: ed25519Wallet} = await createTestWallet({
+      features: TEST_WALLET_FEATURES,
+    });
+    expect(wallet.features['solana:signIn']!.version).toBe('2.0.0');
+    expect(wallet.features['solana:signOffchainMessage']).toMatchObject({
+      supportedMessageVersions: [1, 2],
+      version: '2.0.0',
+    });
+    expect(ed25519Wallet.features['solana:signIn']!.version).toBe('1.1.0');
+    expect(ed25519Wallet.features['solana:signOffchainMessage']).toMatchObject({
+      supportedMessageVersions: [1],
+      version: '1.0.0',
+    });
+  });
+
+  it('rejects raw and version 1 messages for the ML-DSA-44 account', async () => {
     const {mlDsaSigner, wallet} = await mixedWallet();
     const account = {address: mlDsaSigner.address};
-    const error = 'cannot sign messages';
+    const error = 'can only sign version 2 offchain messages';
     await expect(
       wallet.features['solana:signMessage']!.signMessage({
         account,
@@ -546,35 +591,312 @@ describe('createTestWallet with an ML-DSA-44 signer', () => {
       wallet.features['solana:signIn']!.signIn({
         address: mlDsaSigner.address,
         domain: 'example.com',
+        useOffchainMessage: {messageVersion: 1},
       }),
     ).rejects.toThrow(error);
     await expect(
       wallet.features['solana:signOffchainMessage']!.signOffchainMessage({
         account,
         message: 'gm',
-        requiredSigners: [
-          new Uint8Array(getAddressEncoder().encode(mlDsaSigner.address)),
-        ],
+        messageVersion: 1,
+        requiredSigners: [addressBytes(mlDsaSigner.address)],
       }),
     ).rejects.toThrow(error);
   });
 
-  it('signs in with the first account that supports it', async () => {
-    const {ed25519Signer, wallet} = await mixedWallet();
-    const [output] = await wallet.features['solana:signIn']!.signIn({
+  it('signs in either kind of account with a version 2 offchain message', async () => {
+    const {ed25519Signer, mlDsaSigner, wallet} = await mixedWallet();
+    const input = {
       domain: 'example.com',
-    });
-    expect(output!.account.address).toBe(ed25519Signer.address);
+      statement: 'gm',
+      useOffchainMessage: {messageVersion: 2},
+    } as const;
+    const [mlDsa, ed25519] = await wallet.features['solana:signIn']!.signIn(
+      {...input, address: mlDsaSigner.address},
+      {...input, address: ed25519Signer.address},
+    );
+    for (const [output, signer, signatureType] of [
+      [mlDsa!, mlDsaSigner, 'ml-dsa-44'],
+      [ed25519!, ed25519Signer, 'ed25519'],
+    ] as const) {
+      expect(output.account.address).toBe(signer.address);
+      expect(output.signatureType).toBe(signatureType);
+      expect(output.signedMessageFormat).toEqual({
+        kind: 'offchainMessage',
+        messageVersion: 2,
+      });
+      expect(Buffer.from(output.signedMessage).toString('hex')).toBe(
+        'ff736f6c616e61206f6666636861696e0201' +
+          Buffer.from(addressBytes(signer.address)).toString('hex') +
+          Buffer.from(
+            `example.com wants you to sign in with your Solana account:\n${signer.address}\n\ngm`,
+          ).toString('hex'),
+      );
+    }
+    expect(mlDsa!.signature).toHaveLength(2420);
+    expect(
+      await ML_DSA_44.verify(
+        mlDsa!.signature,
+        mlDsa!.signedMessage,
+        new Uint8Array(mlDsaSigner.publicKey),
+        addressBytes(mlDsaSigner.address),
+      ),
+    ).toBe(true);
+    expect(
+      await verifySignature(
+        ed25519Signer.keyPair.publicKey,
+        signatureBytes(ed25519!.signature),
+        ed25519!.signedMessage,
+      ),
+    ).toBe(true);
   });
 
-  it('rejects a sign-in when no account supports it', async () => {
-    const {wallet} = await createTestWallet({
+  it.each([
+    [1, 'ed25519Signer'],
+    [2, 'mlDsaSigner'],
+  ] as const)(
+    'signs in a version %s request with the first account that can sign it',
+    async (messageVersion, expected) => {
+      const signers = await mixedWallet();
+      const [output] = await signers.wallet.features['solana:signIn']!.signIn({
+        domain: 'example.com',
+        useOffchainMessage: {messageVersion},
+      });
+      expect(output!.account.address).toBe(signers[expected].address);
+    },
+  );
+
+  it.each([
+    ['no `useOffchainMessage`', undefined],
+    ['message version 3', {messageVersion: 3 as 2}],
+  ])('rejects a sign-in with %s', async (_, useOffchainMessage) => {
+    const {ed25519Signer, mlDsaSigner, wallet} = await mixedWallet();
+    for (const {address} of [ed25519Signer, mlDsaSigner]) {
+      await expect(
+        wallet.features['solana:signIn']!.signIn({
+          address,
+          domain: 'example.com',
+          useOffchainMessage,
+        }),
+      ).rejects.toThrow('requires `useOffchainMessage`');
+    }
+  });
+
+  it('rejects a sign-in when no account can sign the requested version', async () => {
+    const {approvals, wallet} = await createTestWallet({
       features: ['solana:signIn', 'solana:typedSigner'],
+      mode: 'manual',
       signers: [await createMlDsa44Signer(SEED)],
       supportedTransactionVersions: [2],
     });
     await expect(
-      wallet.features['solana:signIn']!.signIn({domain: 'example.com'}),
+      wallet.features['solana:signIn']!.signIn({
+        domain: 'example.com',
+        useOffchainMessage: {messageVersion: 1},
+      }),
     ).rejects.toThrow('No test wallet account supports solana:signIn.');
+    expect(approvals.pending()).toEqual([]);
   });
+
+  it('signs a version 1 offchain message with the Ed25519 account', async () => {
+    const {ed25519Signer, wallet} = await mixedWallet();
+    const [output] = await wallet.features[
+      'solana:signOffchainMessage'
+    ]!.signOffchainMessage({
+      account: {address: ed25519Signer.address},
+      message: 'gm',
+      messageVersion: 1,
+      requiredSigners: [addressBytes(ed25519Signer.address)],
+    });
+    expect(output!.signatureType).toBe('ed25519');
+    expect(
+      getOffchainMessageV1Decoder().decode(output!.signedOffchainMessage),
+    ).toMatchObject({content: 'gm', version: 1});
+  });
+
+  /** A signer address that no wallet account has. */
+  const otherSigner = (index: number) => {
+    const bytes = new Uint8Array(32);
+    bytes[0] = index;
+    return bytes;
+  };
+  const signersError = '1 to 255 distinct 32-byte addresses';
+  const messageError = 'non-empty, well-formed';
+
+  it.each<
+    [
+      string,
+      (own: Uint8Array) => {
+        message?: string;
+        messageVersion?: 2;
+        requiredSigners?: Uint8Array[];
+      },
+      string,
+    ]
+  >([
+    ['no signers', () => ({requiredSigners: []}), signersError],
+    [
+      '256 signers',
+      own => ({
+        requiredSigners: [
+          own,
+          ...Array.from({length: 255}, (_, index) => otherSigner(index)),
+        ],
+      }),
+      signersError,
+    ],
+    [
+      'a 31-byte signer',
+      own => ({requiredSigners: [own, new Uint8Array(31)]}),
+      signersError,
+    ],
+    ['a repeated signer', own => ({requiredSigners: [own, own]}), signersError],
+    [
+      'signers without the account',
+      () => ({requiredSigners: [otherSigner(1)]}),
+      '`requiredSigners` must include',
+    ],
+    ['an empty message', () => ({message: ''}), messageError],
+    ['an unpaired surrogate', () => ({message: 'g\ud800m'}), messageError],
+    [
+      'message version 3',
+      () => ({messageVersion: 3 as 2}),
+      'Unsupported offchain message version 3.',
+    ],
+    [
+      'no message version',
+      () => ({messageVersion: undefined}),
+      'Unsupported offchain message version undefined.',
+    ],
+  ])('rejects an offchain message with %s', async (_, override, error) => {
+    const {mlDsaSigner, wallet} = await mixedWallet();
+    const own = addressBytes(mlDsaSigner.address);
+    await expect(
+      wallet.features['solana:signOffchainMessage']!.signOffchainMessage({
+        account: {address: mlDsaSigner.address},
+        message: 'gm',
+        messageVersion: 2,
+        requiredSigners: [own],
+        ...override(own),
+      }),
+    ).rejects.toThrow(error);
+  });
+
+  it('signs a version 2 offchain message with 255 signers', async () => {
+    const {mlDsaSigner, wallet} = await mixedWallet();
+    const [output] = await wallet.features[
+      'solana:signOffchainMessage'
+    ]!.signOffchainMessage({
+      account: {address: mlDsaSigner.address},
+      message: 'gm \u{1F600}',
+      messageVersion: 2,
+      requiredSigners: [
+        addressBytes(mlDsaSigner.address),
+        ...Array.from({length: 254}, (_, index) => otherSigner(index)),
+      ],
+    });
+    expect(output!.signedOffchainMessage[17]).toBe(255);
+    expect(output!.signatureType).toBe('ml-dsa-44');
+  });
+
+  it.each([1, 2] as const)(
+    'signs a version %s sign-in message only for the domain of the page',
+    async messageVersion => {
+      vi.stubGlobal('window', {location: {host: 'app.test'}});
+      const {ed25519Signer, wallet} = await mixedWallet();
+      const sign = (domain: string) =>
+        wallet.features['solana:signOffchainMessage']!.signOffchainMessage({
+          account: {address: ed25519Signer.address},
+          message: `${domain} wants you to sign in with your Solana account:\n${ed25519Signer.address}`,
+          messageVersion,
+          requiredSigners: [addressBytes(ed25519Signer.address)],
+        });
+      await expect(sign('evil.test')).rejects.toThrow('another domain');
+      await expect(sign('app.test')).resolves.toHaveLength(1);
+    },
+  );
+});
+
+describe('offchain message version 2 test vectors', () => {
+  const ed25519Address = 'AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9';
+  const mlDsaAddress = 'Cnbr6hE4vrzQ4qKEJvHpUERPiDBKDE1EfWBtG7yX6K7E';
+  const ed25519Bytes =
+    '8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c';
+  const mlDsaBytes =
+    'af1f17fbaeaab03c39962a153fcf62d58d5cf8910dac6a0c8a7f4b73a7a42199';
+  const header = 'ff736f6c616e61206f6666636861696e02';
+  const content = '48656c6c6f2c20776f726c6421';
+
+  it.each([
+    {
+      message: `${header}01${ed25519Bytes}${content}`,
+      name: 'the Ed25519 signer',
+      requiredSigners: [ed25519Bytes],
+      signature:
+        '5f1633894e5608fb7be3ba42682448470dc9ca9a070ca907d6f7bc936d59422a' +
+        'b0dfdc874ed58a79c6c6e7964fc084309bb3e030507186b57bb6a43a824dda09',
+    },
+    {
+      message: `${header}01${mlDsaBytes}${content}`,
+      name: 'the ML-DSA-44 signer',
+      requiredSigners: [mlDsaBytes],
+    },
+    {
+      message: `${header}02${ed25519Bytes}${mlDsaBytes}${content}`,
+      name: 'both signers',
+      requiredSigners: [mlDsaBytes, ed25519Bytes],
+      signature:
+        'e93931604a9de32ff5369b86a281da7743492f640511e274896e37df61254bdf' +
+        '5af0598d50a262c7137a3b5a914abb99dce826f2c7bba6ea0150490b8723c504',
+    },
+  ])(
+    'signs the message of $name',
+    async ({message, requiredSigners, signature}) => {
+      const ed25519Signer = await createKeyPairSignerFromPrivateKeyBytes(
+        new Uint8Array(32).fill(1),
+      );
+      const mlDsaSigner = await createMlDsa44Signer(new Uint8Array(32).fill(2));
+      expect(ed25519Signer.address).toBe(ed25519Address);
+      expect(mlDsaSigner.address).toBe(mlDsaAddress);
+      expect(mlDsaSigner.bump).toBe(254);
+      const {wallet} = await createTestWallet({
+        features: ['solana:signOffchainMessage', 'solana:typedSigner'],
+        signers: [ed25519Signer, mlDsaSigner],
+        supportedTransactionVersions: [2],
+      });
+      const signing = [
+        [ed25519Address, ed25519Bytes],
+        [mlDsaAddress, mlDsaBytes],
+      ].filter(([, bytes]) => requiredSigners.includes(bytes!));
+      for (const [account] of signing) {
+        const [output] = await wallet.features[
+          'solana:signOffchainMessage'
+        ]!.signOffchainMessage({
+          account: {address: account!},
+          message: 'Hello, world!',
+          messageVersion: 2,
+          requiredSigners: requiredSigners.map(
+            bytes => new Uint8Array(Buffer.from(bytes, 'hex')),
+          ),
+        });
+        const signed = output!.signedOffchainMessage;
+        expect(Buffer.from(signed).toString('hex')).toBe(message);
+        if (account === ed25519Address) {
+          expect(Buffer.from(output!.signature).toString('hex')).toBe(
+            signature,
+          );
+        } else {
+          expect(output!.signature).toHaveLength(2420);
+          expect(
+            await ML_DSA_44.verify(
+              output!.signature,
+              signed,
+              new Uint8Array(mlDsaSigner.publicKey),
+              addressBytes(mlDsaSigner.address),
+            ),
+          ).toBe(true);
+        }
+      }
+    },
+  );
 });
