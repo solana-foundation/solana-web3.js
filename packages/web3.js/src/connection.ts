@@ -285,6 +285,8 @@ export type {ClientSubscriptionId} from './rpc-subscriptions/registry';
  */
 export type Context = {
   slot: bigint;
+  /** The software version of the RPC node that served the response, when reported */
+  apiVersion?: string;
 };
 
 /**
@@ -1362,6 +1364,8 @@ export type ParsedTransactionMeta = Overwrite<
 type TransactionResponseBase = {
   slot: bigint;
   blockTime?: bigint | null;
+  /** The 0-based index of the transaction within its block, when reported by the RPC node */
+  readonly transactionIndex?: number;
 };
 
 /**
@@ -1644,6 +1648,8 @@ type BlockResponseBase = {
   parentSlot: bigint;
   blockTime: bigint | null;
   blockHeight: bigint | null;
+  /** The number of partitions the epoch's stake rewards were distributed over, present on epoch-boundary blocks */
+  numRewardPartitions?: bigint;
   rewards?: Array<{
     commission?: number | null;
     commissionBps?: number | null;
@@ -1943,6 +1949,8 @@ export type BlockSignatures = {
   blockTime: bigint | null;
   /** The number of blocks beneath this block */
   blockHeight: bigint | null;
+  /** The number of partitions the epoch's stake rewards were distributed over, present on epoch-boundary blocks */
+  numRewardPartitions?: bigint;
 };
 
 /**
@@ -4142,7 +4150,7 @@ export class Connection
               resolve({
                 __type: TransactionStatus.PROCESSED,
                 response: {
-                  context: {slot: context.slot},
+                  context,
                   value,
                 },
               });
@@ -4248,7 +4256,7 @@ export class Connection
           )
         ) {
           result = {
-            context: {slot: signatureStatus.context.slot},
+            context: signatureStatus.context,
             value: {err: signatureStatus.value.err},
           };
         } else {
@@ -4389,7 +4397,7 @@ export class Connection
             throw new TransactionExpiredNonceInvalidError(signature);
           }
           result = {
-            context: {slot: signatureStatus.context.slot},
+            context: signatureStatus.context,
             value: {err: signatureStatus.value.err},
           };
         } else {

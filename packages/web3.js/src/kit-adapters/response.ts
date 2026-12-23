@@ -97,6 +97,7 @@ type TypedTransactionSource = Readonly<{
   transaction:
     | TransactionForFullJson<void>['transaction']
     | TransactionForFullJson<0 | 1>['transaction'];
+  transactionIndex?: number;
   version?: TransactionVersion | bigint;
 }>;
 
@@ -109,6 +110,7 @@ type TypedParsedTransactionSource = Readonly<{
   transaction:
     | TransactionForFullJsonParsed<void>['transaction']
     | TransactionForFullJsonParsed<0 | 1>['transaction'];
+  transactionIndex?: number;
   version?: TransactionVersion | bigint;
 }>;
 
@@ -1175,6 +1177,9 @@ export function mapTypedTransactionResponse(
       ),
       signatures: [...response.transaction.signatures],
     },
+    ...(response.transactionIndex != null
+      ? {transactionIndex: response.transactionIndex}
+      : null),
     ...(version != null ? {version} : null),
   };
 }
@@ -1195,6 +1200,9 @@ export function mapTypedEncodedTransactionResponse(
     meta: mapTransactionMetaCompat(response.meta),
     slot: coerceNumericToBigInt(response.slot, 'slot'),
     transaction: response.transaction,
+    ...(response.transactionIndex != null
+      ? {transactionIndex: response.transactionIndex}
+      : null),
     ...(version != null ? {version} : null),
   };
 }
@@ -1214,6 +1222,9 @@ export function mapTypedParsedTransactionResponse(
     meta: mapParsedTransactionMetaCompat(response.meta),
     slot: coerceNumericToBigInt(response.slot, 'slot'),
     transaction: mapParsedTransaction(response.transaction),
+    ...(response.transactionIndex != null
+      ? {transactionIndex: response.transactionIndex}
+      : null),
     ...(version != null ? {version} : null),
   };
 }
