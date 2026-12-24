@@ -83,7 +83,7 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "typescript": "catalog:",
-    "vite": "^8.4.4",
+    "vite": "^8.4.5",
     "vitest": "catalog:"
   },
   "publishConfig": {
@@ -98,7 +98,7 @@
     }
   },
   "dependencies": {
-    "@solana/kit-plugin-wallet": "^0.23.0",
+    "@solana/kit-plugin-wallet": "^0.24.0",
     "@solana/wallet-standard-features": "catalog:",
     "@solana/wallet-standard-util": "catalog:",
     "@wallet-standard/ui": "^1.0.3",
