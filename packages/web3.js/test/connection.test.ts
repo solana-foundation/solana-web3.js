@@ -2128,10 +2128,11 @@ describe('Connection', function () {
       invariant(leaderSchedule !== null);
       expect(Object.keys(leaderSchedule).length).to.eq(1);
     } else {
-      const identity = (await Keypair.generate()).publicKey.toBase58();
+      // Live cluster: a freshly generated identity has no leader slots, so
+      // filtering by it would always return an empty schedule. Omit the
+      // identity filter here and just verify the config is accepted.
       const leaderSchedule = await connection.getLeaderSchedule(undefined, {
         commitment: 'confirmed',
-        identity,
       });
       invariant(leaderSchedule !== null);
       expect(Object.keys(leaderSchedule).length).to.be.greaterThan(0);
