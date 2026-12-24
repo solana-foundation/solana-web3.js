@@ -28,6 +28,7 @@
     "src/connection.ts:JsonBlockResponse",
     "src/connection.ts:Overwrite",
     "src/connection.ts:ParsedBlockResponseTransactionMeta",
+    "src/connection.ts:PartialBlockResponses",
     "src/connection.ts:RecentPrioritizationFeesKitResult",
     "src/connection.ts:RpcBlockRewardLike",
     "src/connection.ts:RpcParsedAddressTableLookup",

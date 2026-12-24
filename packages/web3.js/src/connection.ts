@@ -1832,18 +1832,18 @@ export type VersionedSignaturesModeBlockResponse = Omit<
   signatures: Array<string>;
 };
 
-// An omitted detail mode defaults to full. The literal overloads above each
-// JSON overload handle configs that always request a single non-full mode.
+// The RPC ignores encoding unless the detail mode is full.
+type PartialBlockResponses = {
+  accounts: VersionedAccountsModeBlockResponse;
+  none: VersionedNoneModeBlockResponse;
+  signatures: VersionedSignaturesModeBlockResponse;
+};
+
+// Required non-full modes match an earlier overload. An omitted mode defaults to full.
 type JsonBlockResponse<
   TDetails extends GetBlockConfig['transactionDetails'],
   TFull,
-> =
-  | TFull
-  | {
-      accounts: VersionedAccountsModeBlockResponse;
-      none: VersionedNoneModeBlockResponse;
-      signatures: VersionedSignaturesModeBlockResponse;
-    }[Exclude<TDetails, 'full' | undefined>];
+> = TFull | PartialBlockResponses[Exclude<TDetails, 'full' | undefined>];
 
 /**
  * A block subscription response where the `transactionDetails` mode is `accounts`.
@@ -5238,39 +5238,13 @@ export class Connection
    * setting the `maxSupportedTransactionVersion` property.
    */
 
-  async getBlock(
+  async getBlock<TDetails extends keyof PartialBlockResponses>(
     slot: number | bigint,
-    rawConfig: GetBlockConfig & {
-      encoding?: GetBlockWithEncodingConfig['encoding'];
-      transactionDetails: 'accounts';
+    rawConfig: GetBlockWithEncodingConfig & {
+      maxSupportedTransactionVersion?: never;
+      transactionDetails: TDetails;
     },
-  ): Promise<AccountsModeBlockResponse | null>;
-
-  /**
-   * @deprecated Instead, call `getBlock` using a `GetVersionedBlockConfig` by
-   * setting the `maxSupportedTransactionVersion` property.
-   */
-
-  async getBlock(
-    slot: number | bigint,
-    rawConfig: GetBlockConfig & {
-      encoding?: GetBlockWithEncodingConfig['encoding'];
-      transactionDetails: 'none';
-    },
-  ): Promise<NoneModeBlockResponse | null>;
-
-  /**
-   * @deprecated Instead, call `getBlock` using a `GetVersionedBlockConfig` by
-   * setting the `maxSupportedTransactionVersion` property.
-   */
-
-  async getBlock(
-    slot: number | bigint,
-    rawConfig: GetBlockConfig & {
-      encoding?: GetBlockWithEncodingConfig['encoding'];
-      transactionDetails: 'signatures';
-    },
-  ): Promise<SignaturesModeBlockResponse | null>;
+  ): Promise<PartialBlockResponses[TDetails] | null>;
 
   /**
    * Fetch a processed block from the cluster.
@@ -5291,31 +5265,12 @@ export class Connection
   ): Promise<JsonBlockResponse<TDetails, BlockResponse> | null>;
 
   /**
-   * Fetch a processed block from the cluster.
+   * Fetch a block with account details, signatures, or no transaction details.
    */
-
-  async getBlock(
+  async getBlock<TDetails extends keyof PartialBlockResponses>(
     slot: number | bigint,
-    rawConfig: GetBlockWithEncodingConfig & {transactionDetails: 'accounts'},
-  ): Promise<VersionedAccountsModeBlockResponse | null>;
-
-  /**
-   * Fetch a processed block from the cluster.
-   */
-
-  async getBlock(
-    slot: number | bigint,
-    rawConfig: GetBlockWithEncodingConfig & {transactionDetails: 'none'},
-  ): Promise<VersionedNoneModeBlockResponse | null>;
-
-  /**
-   * Fetch a processed block from the cluster.
-   */
-
-  async getBlock(
-    slot: number | bigint,
-    rawConfig: GetBlockWithEncodingConfig & {transactionDetails: 'signatures'},
-  ): Promise<VersionedSignaturesModeBlockResponse | null>;
+    rawConfig: GetBlockWithEncodingConfig & {transactionDetails: TDetails},
+  ): Promise<PartialBlockResponses[TDetails] | null>;
 
   /**
    * Fetch a processed block from the cluster.

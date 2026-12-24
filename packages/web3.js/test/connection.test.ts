@@ -32,8 +32,10 @@ import {
   type ClientWithRpc,
   type ClientWithRpcSubscriptions,
   type GetBalanceApi,
+  type GetBlockApi,
   type SolanaRpcSubscriptionsApi,
 } from '@solana/kit';
+import type {OverloadImplementations} from '@solana/rpc-spec-types';
 import {
   generateKeyPairSigner,
   type TransactionPartialSigner,
@@ -44,6 +46,7 @@ import {
   beforeEach,
   describe,
   expect,
+  expectTypeOf,
   it,
   vi,
   type TestContext,
@@ -6800,19 +6803,57 @@ describe('Connection', function () {
         expect(transaction.signatures).to.have.length(1);
       });
 
-      it('getBlock preserves transactions when every possible mode includes them', async () => {
+      it('getBlock preserves transactions for the same detail modes as Kit', async () => {
+        type KitGetBlock = OverloadImplementations<
+          GetBlockApi,
+          'getBlock'
+        >[number];
+        type KitDetails<T extends KitGetBlock> = NonNullable<
+          Parameters<T>[1]
+        >['transactionDetails'];
+        type WithTransactions = Extract<
+          KitGetBlock,
+          (...args: never[]) => {transactions: readonly unknown[]} | null
+        >;
+        expectTypeOf<
+          GetBlockWithEncodingConfig['transactionDetails']
+        >().toEqualTypeOf<KitDetails<KitGetBlock>>();
+
         const {fetchConnection} = connectionCapturingParams({
           ...encodedBlock,
           transactions: [],
         });
         const getBlock = (config?: {
-          transactionDetails: 'full' | 'accounts';
+          transactionDetails: NonNullable<KitDetails<WithTransactions>>;
           encoding?: 'json' | 'base64';
         }) => fetchConnection.getBlock(1, config);
 
         const block = await getBlock({transactionDetails: 'accounts'});
         invariant(block !== null);
         expect(block.transactions).to.eql([]);
+      });
+
+      it('getBlock narrows accounts or none to account details when transactions are present', async () => {
+        const {fetchConnection} = connectionCapturingParams({
+          ...encodedBlock,
+          transactions: [
+            {meta: null, transaction: {accountKeys: [], signatures}},
+          ],
+        });
+        const config: {transactionDetails: 'accounts' | 'none'} = {
+          transactionDetails: 'accounts',
+        };
+        const block = await fetchConnection.getBlock(1, config);
+        const versionedBlock = await fetchConnection.getBlock(1, {
+          ...config,
+          encoding: 'base64',
+          maxSupportedTransactionVersion: 0,
+        });
+
+        for (const result of [block, versionedBlock] as const) {
+          invariant(result !== null && 'transactions' in result);
+          expect(result.transactions[0].transaction.accountKeys).to.eql([]);
+        }
       });
 
       it('getBlock preserves JSON transaction signatures across full and accounts modes', async () => {
