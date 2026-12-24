@@ -6764,6 +6764,77 @@ describe('Connection', function () {
         expect(blockTransaction.transaction).to.eql(transaction);
       });
 
+      it('getBlock requires a guard when transactionDetails may be none', async () => {
+        const {fetchConnection} = connectionCapturingParams(encodedBlock);
+        const config: {transactionDetails: 'full' | 'none'} = {
+          transactionDetails: 'none',
+        };
+
+        const block = await fetchConnection.getBlock(1, config);
+        const versionedBlock = await fetchConnection.getBlock(1, {
+          ...config,
+          maxSupportedTransactionVersion: 0,
+        });
+
+        invariant(block !== null && versionedBlock !== null);
+        // @ts-expect-error A block with no transaction details has no transactions array.
+        expect(block.transactions).to.be.undefined;
+        // @ts-expect-error The same applies when a transaction version is specified.
+        expect(versionedBlock.transactions).to.be.undefined;
+      });
+
+      it('getBlock narrows a full or none JSON block after checking for transactions', async () => {
+        const mockConnection = new Connection('http://mock.invalid', {
+          fetch: mockBlockFetch(
+            createBlock('json', 'full', blockMetadataCases[0].full),
+          ),
+        });
+        const config: {transactionDetails: 'full' | 'none'} = {
+          transactionDetails: 'full',
+        };
+        const block = await mockConnection.getBlock(1, config);
+
+        invariant(block !== null && 'transactions' in block);
+        const {transaction} = block.transactions[0];
+        expect(transaction.message).to.be.instanceOf(Message);
+        expect(transaction.signatures).to.have.length(1);
+      });
+
+      it('getBlock preserves transactions when every possible mode includes them', async () => {
+        const {fetchConnection} = connectionCapturingParams({
+          ...encodedBlock,
+          transactions: [],
+        });
+        const getBlock = (config?: {
+          transactionDetails: 'full' | 'accounts';
+          encoding?: 'json' | 'base64';
+        }) => fetchConnection.getBlock(1, config);
+
+        const block = await getBlock({transactionDetails: 'accounts'});
+        invariant(block !== null);
+        expect(block.transactions).to.eql([]);
+      });
+
+      it('getBlock preserves JSON transaction signatures across full and accounts modes', async () => {
+        const {fetchConnection} = connectionCapturingParams({
+          ...encodedBlock,
+          transactions: [
+            {meta: null, transaction: {accountKeys: [], signatures}},
+          ],
+        });
+        const config: {transactionDetails: 'full' | 'accounts'} = {
+          transactionDetails: 'accounts',
+        };
+
+        const block = await fetchConnection.getBlock(1, config);
+
+        invariant(block !== null);
+        const {transaction} = block.transactions[0];
+        expect(transaction.signatures).to.eql(signatures);
+        // @ts-expect-error Accounts mode omits the message.
+        expect(transaction.message).to.be.undefined;
+      });
+
       it('getBlock types a json encoding outside full mode by its mode', async () => {
         const {fetchConnection, sentParams} = connectionCapturingParams({
           ...encodedBlock,

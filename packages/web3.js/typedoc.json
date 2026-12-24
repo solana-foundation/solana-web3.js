@@ -25,6 +25,7 @@
     "src/connection.ts:GetSupplyResult",
     "src/connection.ts:GetTokenLargestAccountsWithPublicKeys",
     "src/connection.ts:GetVoteAccountsKitResult",
+    "src/connection.ts:JsonBlockResponse",
     "src/connection.ts:Overwrite",
     "src/connection.ts:ParsedBlockResponseTransactionMeta",
     "src/connection.ts:RecentPrioritizationFeesKitResult",

@@ -1832,6 +1832,19 @@ export type VersionedSignaturesModeBlockResponse = Omit<
   signatures: Array<string>;
 };
 
+// An omitted detail mode defaults to full. The literal overloads above each
+// JSON overload handle configs that always request a single non-full mode.
+type JsonBlockResponse<
+  TDetails extends GetBlockConfig['transactionDetails'],
+  TFull,
+> =
+  | TFull
+  | {
+      accounts: VersionedAccountsModeBlockResponse;
+      none: VersionedNoneModeBlockResponse;
+      signatures: VersionedSignaturesModeBlockResponse;
+    }[Exclude<TDetails, 'full' | undefined>];
+
 /**
  * A block subscription response where the `transactionDetails` mode is `accounts`.
  */
@@ -5266,10 +5279,16 @@ export class Connection
    * setting the `maxSupportedTransactionVersion` property.
    */
 
-  async getBlock(
+  async getBlock<
+    TDetails extends GetBlockConfig['transactionDetails'] = 'full',
+  >(
     slot: number | bigint,
-    rawConfig?: GetBlockConfig & {encoding?: 'json'},
-  ): Promise<BlockResponse | null>;
+    rawConfig?: GetBlockConfig & {
+      encoding?: 'json';
+      maxSupportedTransactionVersion?: never;
+      transactionDetails?: TDetails;
+    },
+  ): Promise<JsonBlockResponse<TDetails, BlockResponse> | null>;
 
   /**
    * Fetch a processed block from the cluster.
@@ -5302,10 +5321,32 @@ export class Connection
    * Fetch a processed block from the cluster.
    */
 
+  async getBlock<
+    TDetails extends GetBlockConfig['transactionDetails'] = 'full',
+  >(
+    slot: number | bigint,
+    rawConfig?: GetBlockWithEncodingConfig & {
+      encoding?: 'json';
+      transactionDetails?: TDetails;
+    },
+  ): Promise<JsonBlockResponse<TDetails, VersionedBlockResponse> | null>;
+
+  /**
+   * Fetch a block with a transactions array when the detail mode can be
+   * either `full` or `accounts`.
+   */
   async getBlock(
     slot: number | bigint,
-    rawConfig?: GetBlockWithEncodingConfig & {encoding?: 'json'},
-  ): Promise<VersionedBlockResponse | null>;
+    rawConfig?: GetBlockWithEncodingConfig & {
+      transactionDetails?: 'full' | 'accounts';
+    },
+  ): Promise<
+    | VersionedBlockResponse
+    | ParsedBlockResponse
+    | Base64BlockResponse
+    | VersionedAccountsModeBlockResponse
+    | null
+  >;
 
   /**
    * Fetch a processed block from the cluster. The shape of the response
