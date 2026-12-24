@@ -67,6 +67,8 @@ These notes summarize the user-facing changes that landed since 1.98.4.
 - The RPC response `Context` carries an optional `apiVersion`, the software version of the node that served the response, when the node reports it. Agave reports it only on HTTP responses, so websocket notification contexts omit it, as do `confirmTransaction` results settled by a signature notification rather than a `getSignatureStatuses` check.
 - Types derived from Kit pick up fields that Kit 8.7 added: `InflationReward` gains optional `commissionBps` and `blockRewardAmount`, and transaction meta in `transactionDetails: 'accounts'` blocks and block notifications gains `rewards`.
 - `getStakeMinimumDelegation`, `getBlocks`, and `getBlocksWithLimit` accept `minContextSlot`, and `requestAirdrop` accepts `recentBlockhash` to choose the blockhash its airdrop transaction uses instead of the node's latest confirmed one. Each is sent only when set.
+- `getTokenAccountsByOwner` and `getTokenAccountsByDelegate` accept an `encoding` of `'base64'` (default) or `'jsonParsed'`, which returns each account's data as `ParsedAccountData`. `dataSlice` only applies to `'base64'`. The new `GetTokenAccountsByOwnerWithEncodingConfig` and `GetTokenAccountsByDelegateWithEncodingConfig` types describe the full configs.
+- `getParsedTokenAccountsByOwner` is deprecated. Call `getTokenAccountsByOwner` with `encoding: 'jsonParsed'` instead.
 - Many RPC arrays and nested collections are now readonly, so code that mutates in place may need to spread or clone first.
 
 ### Addresses, transactions, and signing
