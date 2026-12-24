@@ -995,6 +995,32 @@ describe('Connection', function () {
   });
 
   if (!isLive) {
+    it('keeps lookup table and nonce reads binary when reusing a parsed config', async () => {
+      const key = PublicKey.default;
+      const config = {
+        commitment: 'processed',
+        encoding: 'jsonParsed',
+        minContextSlot: 5n,
+      } as const;
+      const mockBinaryRead = () =>
+        mockRpcResponse({
+          method: 'getAccountInfo',
+          params: [
+            key.toBase58(),
+            {commitment: 'processed', encoding: 'base64', minContextSlot: 5},
+          ],
+          value: null,
+          withContext: true,
+        });
+
+      await mockBinaryRead();
+      expect((await connection.getAddressLookupTable(key, config)).value).to.be
+        .null;
+      await mockBinaryRead();
+      expect((await connection.getNonceAndContext(key, config)).value).to.be
+        .null;
+    });
+
     it('get address lookup table - rejects accounts not owned by the lookup table program', async () => {
       const account = await Keypair.generate();
       const lookupTableShapedData = Buffer.alloc(88);
@@ -1300,6 +1326,283 @@ describe('Connection', function () {
     expect(responseWithContext.value).to.eql(expectedValue);
     expect(res).to.eql(expectedValue);
   });
+
+  if (!isLive) {
+    const parsedMint = {
+      info: {decimals: 2, isInitialized: true, supply: '100'},
+      type: 'mint',
+    };
+    const rawParsedAccount = {
+      owner: TOKEN_PROGRAM_ID.toBase58(),
+      lamports: 1461600,
+      data: {parsed: parsedMint, program: 'spl-token', space: 82},
+      executable: false,
+      rentEpoch: 20,
+      space: 82,
+    };
+    const parsedAccount = {
+      owner: TOKEN_PROGRAM_ID,
+      lamports: 1461600n,
+      data: {parsed: parsedMint, program: 'spl-token', space: 82n},
+      executable: false,
+      rentEpoch: 20n,
+      space: 82n,
+    };
+    const rawBytesAccount = {
+      owner: SystemProgram.programId.toBase58(),
+      lamports: 1000,
+      data: ['AQI=', 'base64'],
+      executable: false,
+      rentEpoch: 20,
+      space: 2,
+    };
+    const bytesAccount = {
+      owner: SystemProgram.programId,
+      lamports: 1000n,
+      data: Uint8Array.from([1, 2]),
+      executable: false,
+      rentEpoch: 20n,
+      space: 2n,
+    };
+    const dataSlice = {offset: 0, length: 2};
+
+    it.each([
+      ['parsed data', rawParsedAccount, parsedAccount],
+      ['binary fallback data', rawBytesAccount, bytesAccount],
+      ['a missing account', null, null],
+    ] as const)(
+      'get account info with jsonParsed encoding returns %s',
+      async (_, rawValue, expected) => {
+        const account = (await Keypair.generate()).publicKey;
+        const mockParsedAccountInfo = () =>
+          mockRpcResponse({
+            method: 'getAccountInfo',
+            params: [
+              account.toBase58(),
+              {
+                commitment: 'processed',
+                encoding: 'jsonParsed',
+                minContextSlot: 5,
+              },
+            ],
+            value: rawValue,
+            withContext: true,
+          });
+        const config = {
+          commitment: 'processed',
+          encoding: 'jsonParsed',
+          minContextSlot: 5n,
+        } as const;
+
+        await mockParsedAccountInfo();
+        const accountInfo = await connection.getAccountInfo(account, config);
+        await mockParsedAccountInfo();
+        const accountInfoAndContext = await connection.getAccountInfoAndContext(
+          account,
+          config,
+        );
+
+        expect(accountInfo).to.eql(expected);
+        expect(accountInfoAndContext.context.slot).to.eq(11n);
+        expect(accountInfoAndContext.value).to.eql(expected);
+      },
+    );
+
+    it('get account info with explicit base64 encoding', async () => {
+      const account = (await Keypair.generate()).publicKey;
+      const mockBase64AccountInfo = () =>
+        mockRpcResponse({
+          method: 'getAccountInfo',
+          params: [
+            account.toBase58(),
+            {commitment: 'confirmed', dataSlice, encoding: 'base64'},
+          ],
+          value: rawBytesAccount,
+          withContext: true,
+        });
+      const config = {dataSlice, encoding: 'base64'} as const;
+
+      await mockBase64AccountInfo();
+      const accountInfo = await connection.getAccountInfo(account, config);
+      await mockBase64AccountInfo();
+      const accountInfoAndContext = await connection.getAccountInfoAndContext(
+        account,
+        config,
+      );
+
+      expect(accountInfo).to.eql(bytesAccount);
+      expect(accountInfoAndContext.value).to.eql(bytesAccount);
+    });
+
+    it('get parsed account info delegates without the data slice', async () => {
+      const account = (await Keypair.generate()).publicKey;
+      await mockRpcResponse({
+        method: 'getAccountInfo',
+        params: [
+          account.toBase58(),
+          {commitment: 'processed', encoding: 'jsonParsed', minContextSlot: 5},
+        ],
+        value: rawParsedAccount,
+        withContext: true,
+      });
+      await mockRpcResponse({
+        method: 'getAccountInfo',
+        params: [
+          account.toBase58(),
+          {commitment: 'processed', encoding: 'jsonParsed'},
+        ],
+        value: rawBytesAccount,
+        withContext: true,
+      });
+
+      const withConfig = await connection.getParsedAccountInfo(account, {
+        commitment: 'processed',
+        dataSlice,
+        minContextSlot: 5,
+      });
+      const withCommitment = await connection.getParsedAccountInfo(
+        account,
+        'processed',
+      );
+
+      expect(withConfig.value).to.eql(parsedAccount);
+      expect(withCommitment.value).to.eql(bytesAccount);
+    });
+
+    it('get account info with jsonParsed encoding keeps each error shape', async () => {
+      const account = (await Keypair.generate()).publicKey;
+      const mockAccountInfoError = () =>
+        mockRpcResponse({
+          method: 'getAccountInfo',
+          params: [
+            account.toBase58(),
+            {commitment: 'confirmed', encoding: 'jsonParsed'},
+          ],
+          error: {code: -32602, message: 'invalid param'},
+        });
+
+      await mockAccountInfoError();
+      await expect(
+        connection.getAccountInfo(account, {encoding: 'jsonParsed'}),
+      ).rejects.toThrow(
+        `failed to get info about account ${account.toBase58()}: SolanaJSONRPCError: invalid param`,
+      );
+      await mockAccountInfoError();
+      await expect(
+        connection.getAccountInfoAndContext(account, {encoding: 'jsonParsed'}),
+      ).rejects.toMatchObject({
+        name: 'SolanaJSONRPCError',
+        code: -32602,
+        message: `failed to get info about account ${account.toBase58()}: invalid param`,
+      });
+    });
+
+    it('get multiple accounts info with jsonParsed encoding', async () => {
+      const accounts = await Promise.all(
+        [0, 1, 2].map(async () => (await Keypair.generate()).publicKey),
+      );
+      const mockMultipleParsedAccounts = () =>
+        mockRpcResponse({
+          method: 'getMultipleAccounts',
+          params: [
+            accounts.map(account => account.toBase58()),
+            {
+              commitment: 'processed',
+              encoding: 'jsonParsed',
+              minContextSlot: 5,
+            },
+          ],
+          value: [rawParsedAccount, rawBytesAccount, null],
+          withContext: true,
+        });
+      const config = {
+        commitment: 'processed',
+        encoding: 'jsonParsed',
+        minContextSlot: 5n,
+      } as const;
+
+      await mockMultipleParsedAccounts();
+      const accountsInfo = await connection.getMultipleAccountsInfo(
+        accounts,
+        config,
+      );
+      await mockMultipleParsedAccounts();
+      const accountsInfoAndContext =
+        await connection.getMultipleAccountsInfoAndContext(accounts, config);
+
+      const expected = [parsedAccount, bytesAccount, null];
+      expect(accountsInfo).to.eql(expected);
+      expect(accountsInfoAndContext.context.slot).to.eq(11n);
+      expect(accountsInfoAndContext.value).to.eql(expected);
+    });
+
+    it('get multiple accounts info with explicit base64 encoding', async () => {
+      const account = (await Keypair.generate()).publicKey;
+      const mockBase64Accounts = () =>
+        mockRpcResponse({
+          method: 'getMultipleAccounts',
+          params: [
+            [account.toBase58()],
+            {commitment: 'confirmed', dataSlice, encoding: 'base64'},
+          ],
+          value: [rawBytesAccount],
+          withContext: true,
+        });
+      const config = {dataSlice, encoding: 'base64'} as const;
+
+      await mockBase64Accounts();
+      const accountsInfo = await connection.getMultipleAccountsInfo(
+        [account],
+        config,
+      );
+      await mockBase64Accounts();
+      const accountsInfoAndContext =
+        await connection.getMultipleAccountsInfoAndContext([account], config);
+
+      expect(accountsInfo).to.eql([bytesAccount]);
+      expect(accountsInfoAndContext.value).to.eql([bytesAccount]);
+    });
+
+    it('get multiple parsed accounts delegates without the data slice', async () => {
+      const account = (await Keypair.generate()).publicKey;
+      await mockRpcResponse({
+        method: 'getMultipleAccounts',
+        params: [
+          [account.toBase58()],
+          {commitment: 'processed', encoding: 'jsonParsed', minContextSlot: 5},
+        ],
+        value: [rawParsedAccount],
+        withContext: true,
+      });
+
+      const response = await connection.getMultipleParsedAccounts([account], {
+        commitment: 'processed',
+        dataSlice,
+        minContextSlot: 5,
+      });
+
+      expect(response.value).to.eql([parsedAccount]);
+    });
+
+    it('get multiple accounts info with jsonParsed encoding wraps RPC errors', async () => {
+      const account = (await Keypair.generate()).publicKey;
+      await mockRpcResponse({
+        method: 'getMultipleAccounts',
+        params: [
+          [account.toBase58()],
+          {commitment: 'confirmed', encoding: 'jsonParsed'},
+        ],
+        error: {code: -32602, message: 'invalid param'},
+      });
+
+      await expect(
+        connection.getMultipleAccountsInfo([account], {encoding: 'jsonParsed'}),
+      ).rejects.toMatchObject({
+        name: 'SolanaJSONRPCError',
+        message: `failed to get info for accounts ${account.toBase58()}: invalid param`,
+      });
+    });
+  }
 
   it('get program accounts', {timeout: 30 * 1000}, async () => {
     const account0 = await Keypair.generate();
