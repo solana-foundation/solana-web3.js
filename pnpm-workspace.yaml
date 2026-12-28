@@ -64,7 +64,7 @@ catalog:
   '@solana/rpc-subscriptions-api': ^8.7.0
   '@solana/rpc-types': ^8.7.0
   '@solana/signers': ^8.7.0
-  '@solana/surfpool': ^1.11.0
+  '@solana/surfpool': ^1.12.0
   '@solana/wallet-standard-features': ^1.5.0
   '@solana/wallet-standard-util': ^1.2.0
   '@types/node': 26.6.12
