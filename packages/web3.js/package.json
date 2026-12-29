@@ -58,7 +58,7 @@
     "test:unit": "vitest run"
   },
   "dependencies": {
-    "@noble/curves": "^1.4.2",
+    "@noble/curves": "^1.9.8",
     "@noble/hashes": "^1.4.0",
     "@solana-program/address-lookup-table": "catalog:",
     "@solana-program/compute-budget": "catalog:",
