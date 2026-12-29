@@ -71,6 +71,8 @@ These notes summarize the user-facing changes that landed since 1.98.4.
 - `getParsedTokenAccountsByOwner` is deprecated. Call `getTokenAccountsByOwner` with `encoding: 'jsonParsed'` instead.
 - `getAccountInfo`, `getAccountInfoAndContext`, `getMultipleAccountsInfo`, and `getMultipleAccountsInfoAndContext` accept an `encoding` of `'base64'` (default, `Uint8Array` data) or `'jsonParsed'`, which returns `ParsedAccountData` when the RPC can parse the account and `Uint8Array` otherwise. Missing accounts are still `null`, and `dataSlice` only applies to `'base64'`. The new `GetAccountInfoWithEncodingConfig` and `GetMultipleAccountsWithEncodingConfig` types describe the full configs.
 - `getParsedAccountInfo` and `getMultipleParsedAccounts` are deprecated. Call `getAccountInfoAndContext` or `getMultipleAccountsInfoAndContext` with `encoding: 'jsonParsed'` instead.
+- `getProgramAccounts` accepts an `encoding` of `'base64'` (default, `Uint8Array` data) or `'jsonParsed'`, which returns `ParsedAccountData` when the RPC can parse the account and `Uint8Array` otherwise. `filters` and `withContext` work with both encodings, and `dataSlice` only applies to `'base64'`. The new `GetProgramAccountsWithEncodingConfig` type describes the full config.
+- `getParsedProgramAccounts` is deprecated. Call `getProgramAccounts` with `encoding: 'jsonParsed'` instead.
 - Many RPC arrays and nested collections are now readonly, so code that mutates in place may need to spread or clone first.
 
 ### Addresses, transactions, and signing
